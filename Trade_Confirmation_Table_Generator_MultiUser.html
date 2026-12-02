@@ -11423,7 +11423,7 @@ document.addEventListener('input', (e)=>{
 
 /* COD (if applicable) — the user just ticks "Applicable" and picks a year;
    this composes the actual string that gets written into the generated
-   table and to SharePoint ("1 Jan {year} or newer", or "N/A" if not
+   table and to SharePoint ("1 Jan {year} or newer", or "{d Mon yyyy} or newer" if a specific date is picked, or "N/A" if not
    applicable). The hidden t{n}-m-cod field holds that composed string and
    is what every existing consumer already reads via val('t{n}-m-cod'), so
    nothing downstream (table rendering, SharePoint row, validation) needs
@@ -11437,6 +11437,8 @@ function codHtml(n){
       '<div class="cod-year-wrap" id="t'+n+'-cod-year-wrap" style="display:none;margin-top:6px;">'+
         '<input type="text" inputmode="numeric" maxlength="4" placeholder="e.g. 2001" class="cod-year" id="t'+n+'-cod-year" data-trade="'+n+'"/>'+
         '<div class="cod-year-error" id="t'+n+'-cod-year-error">Please enter numbers only \u2014 a 4-digit year (e.g. 2001).</div>'+
+        '<div style="margin-top:8px;font-size:12px;color:var(--text-secondary);">Specific date instead of year (optional)</div>'+
+        '<input type="date" class="cod-date" id="t'+n+'-cod-date" data-trade="'+n+'" style="margin-top:4px;"/>'+
       '</div>'+
     '</div>';
 }
@@ -11452,11 +11454,20 @@ function updateCodValue(n){
   if(!hidden || !toggle) return;
   if(toggle.checked){
     if(yearWrap) yearWrap.style.display = '';
+    const dateInput = document.getElementById('t'+n+'-cod-date');
+    const dv = (dateInput && dateInput.value || '').trim(); // yyyy-mm-dd
     const y = (yearInput && yearInput.value || '').trim();
-    hidden.value = /^[0-9]{4}$/.test(y) ? ('1 Jan '+y+' or newer') : '';
+    if(/^\d{4}-\d{2}-\d{2}$/.test(dv)){
+      // A specific date wins over the year-only entry → "15 Mar 2001 or newer"
+      const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      hidden.value = parseInt(dv.slice(8,10),10)+' '+MON[parseInt(dv.slice(5,7),10)-1]+' '+dv.slice(0,4)+' or newer';
+    } else {
+      hidden.value = /^[0-9]{4}$/.test(y) ? ('1 Jan '+y+' or newer') : '';
+    }
   } else {
     if(yearWrap) yearWrap.style.display = 'none';
     if(yearInput) yearInput.value = '';
+    const di = document.getElementById('t'+n+'-cod-date'); if(di) di.value = '';
     hidden.value = 'N/A';
   }
 }
@@ -11473,13 +11484,19 @@ function syncCodUiFromHidden(n){
   if(errEl) errEl.classList.remove('show');
   if(yearInput) yearInput.classList.remove('invalid-flash');
   if(!hidden || !toggle) return;
-  const m = String(hidden.value||'').match(/^1 Jan (\d{4}) or newer$/);
-  if(m){
+  const dateInput = document.getElementById('t'+n+'-cod-date');
+  const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const m = String(hidden.value||'').match(/^(\d{1,2}) ([A-Za-z]{3}) (\d{4}) or newer$/);
+  const mi = m ? MON.indexOf(m[2].charAt(0).toUpperCase()+m[2].slice(1).toLowerCase()) : -1;
+  if(m && mi !== -1){
     toggle.checked = true;
-    if(yearInput) yearInput.value = m[1];
+    if(yearInput) yearInput.value = m[3];
+    const isJan1 = (parseInt(m[1],10)===1 && mi===0);
+    if(dateInput) dateInput.value = isJan1 ? '' : (m[3]+'-'+String(mi+1).padStart(2,'0')+'-'+String(parseInt(m[1],10)).padStart(2,'0'));
     if(yearWrap) yearWrap.style.display = '';
   } else {
     toggle.checked = false;
+    if(dateInput) dateInput.value = '';
     if(yearInput) yearInput.value = '';
     if(yearWrap) yearWrap.style.display = 'none';
   }
@@ -11488,10 +11505,21 @@ document.addEventListener('change', (e)=>{
   const ct = e.target.closest('.cod-toggle');
   if(ct) updateCodValue(ct.getAttribute('data-trade'));
 });
+document.addEventListener('change', (e)=>{
+  const cd = e.target.closest('.cod-date');
+  if(cd){
+    const n = cd.getAttribute('data-trade');
+    const yearInput = document.getElementById('t'+n+'-cod-year');
+    if(yearInput && cd.value) yearInput.value = cd.value.slice(0,4);
+    updateCodValue(n);
+  }
+});
 document.addEventListener('input', (e)=>{
   const yi = e.target.closest('.cod-year');
   if(yi){
     const n = yi.getAttribute('data-trade');
+    // typing a year means year-only → drop any specific date
+    const di0 = document.getElementById('t'+n+'-cod-date'); if(di0) di0.value = '';
     const errEl = document.getElementById('t'+n+'-cod-year-error');
     const hadNonDigit = /[^0-9]/.test(yi.value);
     const cleaned = yi.value.replace(/[^0-9]/g,'').slice(0,4);
