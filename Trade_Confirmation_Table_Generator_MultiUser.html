@@ -10810,6 +10810,16 @@ function parseVolumeForTotals(volume){
 }
 const ORDER_TYPES = ["Stock-In (T)","Stock-Out (T)","Stock-Out (R)","Stock-In (R)"];
 const CURRENCIES = ["USD","SGD","MYR"];
+// Price currency (per-product "Price currency" field) — fixed dropdown.
+const PRICE_CURRENCIES = ["USD","EUR","SGD","MYR","CNY"];
+// Dropdown for the price currency. If an already-saved deal carries a currency
+// that is no longer in the list, it is kept as an extra option so opening the
+// edit window never silently changes it.
+function priceCurrencySelectHtml(id, def){
+  const cur = String(def || '').trim();
+  const opts = (cur && PRICE_CURRENCIES.indexOf(cur) < 0) ? PRICE_CURRENCIES.concat([cur]) : PRICE_CURRENCIES;
+  return selectHtml(id, opts, cur, cur ? undefined : 'Select');
+}
 const MATCHING = ["Partially Matched","Open Position","Matched","V-Matched"];
 // Display-only label overrides for the Matching dropdown — the option's
 // value (what gets saved/written to SharePoint) is unaffected.
@@ -11931,7 +11941,7 @@ function tradeBlockHtml(n){
     lockableField('Delivery start date', dateHtml('t'+n+'-dstart'),'t'+n+'-dstart')+
     lockableField('Delivery end date', dateHtml('t'+n+'-dend'),'t'+n+'-dend')+
     (currentProductMode === 'carboncredit' ? '' : lockableField('COD (if applicable)', codHtml(n),'t'+n+'-m-cod'))+
-    lockableField('Price currency', comboHtml('t'+n+'-currency','t'+n+'-currency-list',CURRENCIES,'USD'),'t'+n+'-currency')+
+    lockableField('Price currency', priceCurrencySelectHtml('t'+n+'-currency','USD'),'t'+n+'-currency')+
     lockableField('Price / REC', '<input type="text" inputmode="decimal" class="numeric-decimal-only" id="t'+n+'-price" placeholder="e.g. 0.27" value=""/>','t'+n+'-price')+
     lockableField('Payment term', textHtml('t'+n+'-payterm','30 days after invoice','30 days after invoice'),'t'+n+'-payterm')+
     // Custom label text is updated programmatically to reflect Buyer/Seller dynamically
@@ -13314,7 +13324,7 @@ function recapEditFormHtml(dealId, sortedGroup){
         recapEditFieldHtml('Vintage start month & year', '<div style="display:flex;gap:6px;">'+selectHtml(idp+'vstart-m', MONTHS, v[MC.vFromMM]||'Jan')+comboHtml(idp+'vstart-y', idp+'vstart-y-list', YEARS, v[MC.vFromYY]||'')+'</div>')+
         recapEditFieldHtml('Vintage end month & year', '<div style="display:flex;gap:6px;">'+selectHtml(idp+'vend-m', MONTHS, v[MC.vToMM]||'Dec')+comboHtml(idp+'vend-y', idp+'vend-y-list', YEARS, v[MC.vToYY]||'')+'</div>'))+
       recapEditFieldHtml(isCC?'Volume (VCUs)':'Volume (RECs)', '<input type="text" id="'+idp+'volume" value="'+escapeHtml(v[MC.volume]||'')+'"/>')+
-      recapEditFieldHtml('Price currency', comboHtml(idp+'currency', idp+'currency-list', CURRENCIES, v[MC.currency]||''))+
+      recapEditFieldHtml('Price currency', priceCurrencySelectHtml(idp+'currency', v[MC.currency]||''))+
       recapEditFieldHtml(isCC?'Price / VCU':'Price / REC', '<input type="text" id="'+idp+'price" value="'+escapeHtml(v[MC.unitPrice]||'')+'"/>')+
       recapEditFieldHtml('Payment term', '<input type="text" id="'+idp+'payterm" value="'+escapeHtml(v[MC.paymentTerm]||'')+'"/>')+
       recapEditFieldHtml('Delivery start date', '<input type="date" id="'+idp+'dstart" value="'+escapeHtml(toDateInputValue(v[MC.deliveryStart]))+'"/>')+
@@ -13918,7 +13928,7 @@ function fullEditFormHtml(dealId, sortedGroup){
       recapEditFieldHtml('Country', selectWithFullNamesHtml(idp+'country', isCC ? COUNTRY_CODES : REC_COUNTRY_CODES, COUNTRY_FULLNAMES, v[MC.country]||'MY'))+
       (isCC ? recapEditFieldHtml('Vintage Start Year', comboHtml(idp+'vintage-start-year', idp+'vintage-start-year-list', YEARS, v[MC.vFromYY]||''))+recapEditFieldHtml('Vintage End Year', comboHtml(idp+'vintage-end-year', idp+'vintage-end-year-list', YEARS, v[MC.vToYY]||'')) : recapEditFieldHtml('Vintage start month & year', '<div style="display:flex;gap:6px;">'+selectHtml(idp+'vstart-m', MONTHS, v[MC.vFromMM]||'Jan')+comboHtml(idp+'vstart-y', idp+'vstart-y-list', YEARS, v[MC.vFromYY]||'')+'</div>')+recapEditFieldHtml('Vintage end month & year', '<div style="display:flex;gap:6px;">'+selectHtml(idp+'vend-m', MONTHS, v[MC.vToMM]||'Dec')+comboHtml(idp+'vend-y', idp+'vend-y-list', YEARS, v[MC.vToYY]||'')+'</div>'))+
       recapEditFieldHtml(isCC?'Volume (VCUs)':'Volume (RECs)', '<input type="text" id="'+idp+'volume" value="'+escapeHtml(v[MC.volume]||'')+'"/>')+
-      recapEditFieldHtml('Price currency', comboHtml(idp+'currency', idp+'currency-list', CURRENCIES, v[MC.currency]||''))+
+      recapEditFieldHtml('Price currency', priceCurrencySelectHtml(idp+'currency', v[MC.currency]||''))+
       recapEditFieldHtml(isCC?'Price / VCU':'Price / REC', '<input type="text" id="'+idp+'price" value="'+escapeHtml(v[MC.unitPrice]||'')+'"/>')+
       recapEditFieldHtml('Payment term', '<input type="text" id="'+idp+'payterm" value="'+escapeHtml(v[MC.paymentTerm]||'')+'"/>')+
       recapEditFieldHtml('Delivery start date', '<input type="date" id="'+idp+'dstart" value="'+escapeHtml(toDateInputValue(v[MC.deliveryStart]))+'"/>')+
