@@ -7561,6 +7561,14 @@ const CONFIRMATION_FILTER_OPTS = {
   admin: {showOwner:true, showActions:false, restrictOthers:true},
   queue: {showOwner:true, showActions:true, emptyText:'Nothing pending right now.'}
 };
+// Pseudo filter value: matches every Reverted - Level 1/2/3 status at once
+// (used by the "Returned to submitter" tile and its dropdown option).
+const STATUS_FILTER_RETURNED = '__returned__';
+function statusMatchesFilter(status, filter){
+  if(!filter) return true;
+  if(filter === STATUS_FILTER_RETURNED) return !!REVERT_STATUS_INFO[status];
+  return status === filter;
+}
 const ALL_CONFIRMATION_STATUSES = [STATUS_PENDING_1, STATUS_REVERTED_1, STATUS_PENDING_2, STATUS_REVERTED_2, STATUS_PENDING_3, STATUS_REVERTED_3, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CHANGE_3, STATUS_PENDING_CANCEL_1, STATUS_PENDING_CANCEL_2, STATUS_APPROVED, STATUS_REJECTED, STATUS_CANCELLED];
 function confirmationGroupType(g){
   return (g && g.sourceTable === CC_LOG_TABLE_NAME) ? 'carboncredit' : 'recs';
@@ -7581,6 +7589,7 @@ function populateConfirmationFilterSelects(){
     const sel = document.getElementById(id);
     if(!sel || sel.options.length) return; // already populated
     sel.innerHTML = '<option value="">All statuses</option>' +
+      (id === 'queue-filter-status' ? '' : '<option value="'+STATUS_FILTER_RETURNED+'">Returned to submitter (any level)</option>') +
       optsFor[id].map(s=>'<option value="'+escapeHtml(s)+'">'+escapeHtml(s)+'</option>').join('');
   });
 }
@@ -7683,7 +7692,7 @@ function compareGroupsByDeliveryEnd(a, b){
 function confirmationGroupMatchesFilter(g, searchLower, statusFilter, typeFilter, orderTypeFilter, deliveryFromFilter, deliveryToFilter){
   if(typeFilter && confirmationGroupType(g) !== typeFilter) return false;
   if(orderTypeFilter && String((g.rows[0].values[0]||[])[MC.supplyDemand] || '').trim() !== orderTypeFilter) return false;
-  if(statusFilter && dealGroupStatus(g.rows) !== statusFilter) return false;
+  if(statusFilter && !statusMatchesFilter(dealGroupStatus(g.rows), statusFilter)) return false;
   if(deliveryFromFilter || deliveryToFilter){
     // The Delivery End Date must belong to the SAME product falling inside
     // the From/To range — a deal with Product 1 ending well before the
@@ -11436,7 +11445,7 @@ document.addEventListener('input', (e)=>{
 
 /* COD (if applicable) — the user just ticks "Applicable" and picks a year;
    this composes the actual string that gets written into the generated
-   table and to SharePoint ("1 Jan {year} or newer", or "N/A" if not
+   table and to SharePoint ("1 Jan {year} or newer", or "{d Mon yyyy} or newer" if a specific date is picked, or "N/A" if not
    applicable). The hidden t{n}-m-cod field holds that composed string and
    is what every existing consumer already reads via val('t{n}-m-cod'), so
    nothing downstream (table rendering, SharePoint row, validation) needs
@@ -11450,6 +11459,8 @@ function codHtml(n){
       '<div class="cod-year-wrap" id="t'+n+'-cod-year-wrap" style="display:none;margin-top:6px;">'+
         '<input type="text" inputmode="numeric" maxlength="4" placeholder="e.g. 2001" class="cod-year" id="t'+n+'-cod-year" data-trade="'+n+'"/>'+
         '<div class="cod-year-error" id="t'+n+'-cod-year-error">Please enter numbers only \u2014 a 4-digit year (e.g. 2001).</div>'+
+        '<div style="margin-top:8px;font-size:12px;color:var(--text-secondary);">Specific date instead of year (optional)</div>'+
+        '<input type="date" class="cod-date" id="t'+n+'-cod-date" data-trade="'+n+'" style="margin-top:4px;"/>'+
       '</div>'+
     '</div>';
 }
@@ -11465,11 +11476,20 @@ function updateCodValue(n){
   if(!hidden || !toggle) return;
   if(toggle.checked){
     if(yearWrap) yearWrap.style.display = '';
+    const dateInput = document.getElementById('t'+n+'-cod-date');
+    const dv = (dateInput && dateInput.value || '').trim(); // yyyy-mm-dd
     const y = (yearInput && yearInput.value || '').trim();
-    hidden.value = /^[0-9]{4}$/.test(y) ? ('1 Jan '+y+' or newer') : '';
+    if(/^\d{4}-\d{2}-\d{2}$/.test(dv)){
+      // A specific date wins over the year-only entry → "15 Mar 2001 or newer"
+      const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      hidden.value = parseInt(dv.slice(8,10),10)+' '+MON[parseInt(dv.slice(5,7),10)-1]+' '+dv.slice(0,4)+' or newer';
+    } else {
+      hidden.value = /^[0-9]{4}$/.test(y) ? ('1 Jan '+y+' or newer') : '';
+    }
   } else {
     if(yearWrap) yearWrap.style.display = 'none';
     if(yearInput) yearInput.value = '';
+    const di = document.getElementById('t'+n+'-cod-date'); if(di) di.value = '';
     hidden.value = 'N/A';
   }
 }
@@ -11486,13 +11506,19 @@ function syncCodUiFromHidden(n){
   if(errEl) errEl.classList.remove('show');
   if(yearInput) yearInput.classList.remove('invalid-flash');
   if(!hidden || !toggle) return;
-  const m = String(hidden.value||'').match(/^1 Jan (\d{4}) or newer$/);
-  if(m){
+  const dateInput = document.getElementById('t'+n+'-cod-date');
+  const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const m = String(hidden.value||'').match(/^(\d{1,2}) ([A-Za-z]{3}) (\d{4}) or newer$/);
+  const mi = m ? MON.indexOf(m[2].charAt(0).toUpperCase()+m[2].slice(1).toLowerCase()) : -1;
+  if(m && mi !== -1){
     toggle.checked = true;
-    if(yearInput) yearInput.value = m[1];
+    if(yearInput) yearInput.value = m[3];
+    const isJan1 = (parseInt(m[1],10)===1 && mi===0);
+    if(dateInput) dateInput.value = isJan1 ? '' : (m[3]+'-'+String(mi+1).padStart(2,'0')+'-'+String(parseInt(m[1],10)).padStart(2,'0'));
     if(yearWrap) yearWrap.style.display = '';
   } else {
     toggle.checked = false;
+    if(dateInput) dateInput.value = '';
     if(yearInput) yearInput.value = '';
     if(yearWrap) yearWrap.style.display = 'none';
   }
@@ -11501,10 +11527,21 @@ document.addEventListener('change', (e)=>{
   const ct = e.target.closest('.cod-toggle');
   if(ct) updateCodValue(ct.getAttribute('data-trade'));
 });
+document.addEventListener('change', (e)=>{
+  const cd = e.target.closest('.cod-date');
+  if(cd){
+    const n = cd.getAttribute('data-trade');
+    const yearInput = document.getElementById('t'+n+'-cod-year');
+    if(yearInput && cd.value) yearInput.value = cd.value.slice(0,4);
+    updateCodValue(n);
+  }
+});
 document.addEventListener('input', (e)=>{
   const yi = e.target.closest('.cod-year');
   if(yi){
     const n = yi.getAttribute('data-trade');
+    // typing a year means year-only → drop any specific date
+    const di0 = document.getElementById('t'+n+'-cod-date'); if(di0) di0.value = '';
     const errEl = document.getElementById('t'+n+'-cod-year-error');
     const hadNonDigit = /[^0-9]/.test(yi.value);
     const cleaned = yi.value.replace(/[^0-9]/g,'').slice(0,4);
@@ -13267,6 +13304,65 @@ function toDateInputValue(v){
   if(/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0,10);
   return '';
 }
+
+/* COD widget for the "Edit & resend" (full edit) and superadmin recap forms —
+   same Applicable tick + year + optional specific date as the create form
+   (see codHtml), but keyed by the form's id prefix `idp`. The hidden input
+   id=idp+'cod' holds the composed string ("N/A", "1 Jan 2001 or newer",
+   "15 Mar 2001 or newer"), which is what rv(idp+'cod') already reads on
+   save. A legacy free-text value is kept untouched until the user changes
+   the widget. */
+const RCOD_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function recapCodHtml(idp, value){
+  const val0 = String(value||'').trim();
+  const m = val0.match(/^(\d{1,2}) ([A-Za-z]{3}) (\d{4}) or newer$/);
+  const mi = m ? RCOD_MON.indexOf(m[2].charAt(0).toUpperCase()+m[2].slice(1).toLowerCase()) : -1;
+  const parsed = !!(m && mi !== -1);
+  const legacy = !parsed && val0 && val0.toUpperCase() !== 'N/A';
+  const checked = parsed || legacy;
+  const year = parsed ? m[3] : '';
+  const isJan1 = parsed && parseInt(m[1],10)===1 && mi===0;
+  const dateVal = (parsed && !isJan1) ? (m[3]+'-'+String(mi+1).padStart(2,'0')+'-'+String(parseInt(m[1],10)).padStart(2,'0')) : '';
+  return '<div class="rcod-field" data-rcod="'+escapeHtml(idp)+'">'+
+    '<input type="hidden" id="'+escapeHtml(idp)+'cod" value="'+escapeHtml(val0||'N/A')+'"/>'+
+    '<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:400;cursor:pointer;">'+
+      '<input type="checkbox" class="rcod-toggle" style="width:auto;margin:0;"'+(checked?' checked':'')+'> Applicable</label>'+
+    '<div class="rcod-wrap" style="margin-top:6px;'+(checked?'':'display:none;')+'">'+
+      '<input type="text" inputmode="numeric" maxlength="4" placeholder="e.g. 2001" class="rcod-year" value="'+escapeHtml(year)+'"/>'+
+      (legacy ? '<div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">Current value: '+escapeHtml(val0)+' (pick a year or date to replace it)</div>' : '')+
+      '<div style="margin-top:8px;font-size:12px;color:var(--text-secondary);">Specific date instead of year (optional)</div>'+
+      '<input type="date" class="rcod-date" value="'+dateVal+'" style="margin-top:4px;"/>'+
+    '</div></div>';
+}
+function recapCodUpdate(box, fromDate){
+  const hidden = box.querySelector('input[type="hidden"]');
+  const tog = box.querySelector('.rcod-toggle');
+  const yi = box.querySelector('.rcod-year');
+  const di = box.querySelector('.rcod-date');
+  const wrap = box.querySelector('.rcod-wrap');
+  if(tog.checked){
+    wrap.style.display = '';
+    if(fromDate && di.value) yi.value = di.value.slice(0,4);
+    const dv = di.value.trim(), y = yi.value.trim();
+    if(/^\d{4}-\d{2}-\d{2}$/.test(dv)) hidden.value = parseInt(dv.slice(8,10),10)+' '+RCOD_MON[parseInt(dv.slice(5,7),10)-1]+' '+dv.slice(0,4)+' or newer';
+    else hidden.value = /^[0-9]{4}$/.test(y) ? ('1 Jan '+y+' or newer') : '';
+  } else {
+    wrap.style.display = 'none'; yi.value = ''; di.value = ''; hidden.value = 'N/A';
+  }
+}
+document.addEventListener('change', (e)=>{
+  const box = e.target.closest && e.target.closest('.rcod-field'); if(!box) return;
+  if(e.target.classList.contains('rcod-toggle')) recapCodUpdate(box, false);
+  else if(e.target.classList.contains('rcod-date')) recapCodUpdate(box, true);
+});
+document.addEventListener('input', (e)=>{
+  const box = e.target.closest && e.target.closest('.rcod-field'); if(!box) return;
+  if(e.target.classList.contains('rcod-year')){
+    e.target.value = e.target.value.replace(/[^0-9]/g,'').slice(0,4);
+    box.querySelector('.rcod-date').value = '';
+    recapCodUpdate(box, false);
+  }
+});
 function recapEditFieldHtml(label, inputHtml){
   return '<div><label>'+escapeHtml(label)+'</label>'+inputHtml+'</div>';
 }
@@ -13329,7 +13425,7 @@ function recapEditFormHtml(dealId, sortedGroup){
       recapEditFieldHtml('Payment term', '<input type="text" id="'+idp+'payterm" value="'+escapeHtml(v[MC.paymentTerm]||'')+'"/>')+
       recapEditFieldHtml('Delivery start date', '<input type="date" id="'+idp+'dstart" value="'+escapeHtml(toDateInputValue(v[MC.deliveryStart]))+'"/>')+
       recapEditFieldHtml('Delivery end date', '<input type="date" id="'+idp+'dend" value="'+escapeHtml(toDateInputValue(v[MC.deliveryEnd]))+'"/>')+
-      (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', '<input type="text" id="'+idp+'cod" value="'+escapeHtml(v[MC.cod]||'')+'"/>'))+
+      (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', recapCodHtml(idp, v[MC.cod])))+
       (isCC ? '' : '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Product flags', dealFlagsCheckboxesHtml(idp, v.__flags))+'</div>')+
       recapEditFieldHtml('Special remarks', '<textarea id="'+idp+'remarks">'+escapeHtml(v[MC.specialReq]||'')+'</textarea>')+
     '</div></div>';
@@ -13386,6 +13482,14 @@ async function saveRecapEdits(dealId, sortedGroup, containerEl, onSaved){
   const reTag =await resolveTagBdWrite(dealLogTableName(), rv('re-h-tag-bd'), dealTaggedBd(sortedGroup), hBd);
   if(reTag && reTag.error){ errEl.textContent = reTag.error; errEl.style.display = 'block'; return; }
   const reFlagList = isCC ? [] : sortedGroup.map((_, k) => readDealFlagsFromForm('re-t'+(k+1)+'-'));
+  if(!isCC){
+    for(let k = 0; k < sortedGroup.length; k++){
+      if(!rv('re-t'+(k+1)+'-cod')){
+        errEl.textContent = 'Product '+(k+1)+': COD — you ticked Applicable, please enter a 4-digit year or pick a specific date (or untick Applicable).';
+        errEl.style.display = 'block'; return;
+      }
+    }
+  }
   for(let k = 0; k < reFlagList.length; k++){
     if((reFlagList[k].hourly || reFlagList[k].newDevice) && !flagRemarksOk(rv('re-t'+(k+1)+'-remarks'))){
       errEl.textContent = 'Product '+(k+1)+': please write the details in Special remarks (required when '+dealFlagLabels(reFlagList[k]).join(' / ')+' is ticked).';
@@ -13933,7 +14037,7 @@ function fullEditFormHtml(dealId, sortedGroup){
       recapEditFieldHtml('Payment term', '<input type="text" id="'+idp+'payterm" value="'+escapeHtml(v[MC.paymentTerm]||'')+'"/>')+
       recapEditFieldHtml('Delivery start date', '<input type="date" id="'+idp+'dstart" value="'+escapeHtml(toDateInputValue(v[MC.deliveryStart]))+'"/>')+
       recapEditFieldHtml('Delivery end date', '<input type="date" id="'+idp+'dend" value="'+escapeHtml(toDateInputValue(v[MC.deliveryEnd]))+'"/>')+
-      (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', '<input type="text" id="'+idp+'cod" value="'+escapeHtml(v[MC.cod]||'')+'"/>'))+
+      (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', recapCodHtml(idp, v[MC.cod])))+
       (isCC ? '' : '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Product flags', dealFlagsCheckboxesHtml(idp, v.__flags))+'</div>')+
       recapEditFieldHtml('Special remarks', '<textarea id="'+idp+'remarks">'+escapeHtml(v[MC.specialReq]||'')+'</textarea>')+
     '</div>'+
@@ -14222,7 +14326,10 @@ async function saveFullEditAndResubmit(dealId, sortedGroup){
       values[MC.paymentTerm] = rv(idp+'payterm');
       values[MC.deliveryStart] = rv(idp+'dstart');
       values[MC.deliveryEnd] = rv(idp+'dend');
-      if(!isCC) values[MC.cod] = rv(idp+'cod');
+      if(!isCC){
+        if(!rv(idp+'cod')) throw new Error('COD: you ticked Applicable — please enter a 4-digit year or pick a specific date (or untick Applicable).');
+        values[MC.cod] = rv(idp+'cod');
+      }
 
       const remarksRaw = rv(idp+'remarks');
       values[MC.specialReq] = (!remarksRaw || remarksRaw.toUpperCase() === 'NA') ? 'N/A' : remarksRaw;
@@ -14548,7 +14655,7 @@ function tradeFieldDefs(i){
     {ids:['t'+i+'-payterm'], label:'Payment term'},
     {ids:['t'+i+'-dstart'], label:'Delivery start date'},
     {ids:['t'+i+'-dend'], label:'Delivery end date'},
-    {ids:['t'+i+'-m-cod'], label:'COD (if applicable)'}
+    {ids:['t'+i+'-m-cod'], label:'COD (if applicable) — enter a year or pick a date, or untick Applicable'}
   ];
 
   // Buyer Receiving Account / Seller Transfer Account is compulsory for every
@@ -18323,7 +18430,7 @@ function assetFilterState(scope){
 function assetMatchesFilter(g, f){
   if(f.type && f.type !== 'asset') return false;
   if(f.orderType) return false; // Asset agreements have no order type
-  if(f.status && assetGroupStatus(g) !== f.status) return false;
+  if(f.status && !statusMatchesFilter(assetGroupStatus(g), f.status)) return false;
   if(f.from || f.to){
     const ok = assetDeliveryStartDates(g).some(d => (!f.from || d >= f.from) && (!f.to || d <= f.to));
     if(!ok) return false;
@@ -19083,14 +19190,8 @@ function renderAssetKpis(host){
     ['returned','Returned to submitter',cnt.ret,'bad'],['appr','Approved this month',cnt.appr,'ok']);
   host.innerHTML = tiles.map(t => '<button type="button" class="kpi '+t[3]+(t[2]?' has':'')+'" data-kpi="'+t[0]+'"><span class="n">'+t[2]+'</span><span class="l">'+t[1]+'</span></button>').join('');
 }
-// "Returned to submitter" tile (Asset only): open My saved filtered to the
-// reverted statuses' first match isn't possible with one select value, so
-// just open the list the person can act on.
-document.addEventListener('click', function(e){
-  const t = e.target.closest && e.target.closest('#desk-kpis [data-kpi="returned"]');
-  if(!t) return;
-  setConfirmationSection(canBuildAgreement() ? 'my' : 'all');
-});
+// "Returned to submitter" tile (Asset only) is handled in the KPI strip click
+// handler below (filters to every Reverted - Level 1/2/3 status).
 
 /* ---- Dark mode toggle ---- */
 (function(){
@@ -19422,6 +19523,13 @@ document.getElementById('redemption-refresh-btn').addEventListener('click', ()=>
     var b=e.target.closest('[data-kpi]'); if(!b) return;
     var k=b.getAttribute('data-kpi'), sec, prefix, status='';
     if(k==='urgent'||k==='overdue'){ setConfirmationSection(k); return; }
+    if(k==='returned'){
+      // Returned deals are no longer "pending", so they are not in the Approval
+      // queue — look in All confirmations (admins) / My saved (everyone else).
+      sec=isAdmin?'all':'my'; prefix=isAdmin?'admin':'history';
+      setConfirmationSection(sec); setFilter(prefix, STATUS_FILTER_RETURNED);
+      return;
+    }
     if(k==='action'){ sec='queue'; prefix='queue'; var a=actionableStatusesForRole(currentUserRole); status = a.length===1 ? a[0] : ''; }
     else if(k==='appr'){ sec=isAdmin?'all':'my'; prefix=isAdmin?'admin':'history'; status=STATUS_APPROVED; }
     else { sec=isAdmin?'queue':'my'; prefix=isAdmin?'queue':'history'; status=({p1:STATUS_PENDING_1,p2:STATUS_PENDING_2,p3:STATUS_PENDING_3})[k]; }
