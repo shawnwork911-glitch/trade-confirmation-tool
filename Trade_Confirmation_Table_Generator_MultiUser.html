@@ -5634,7 +5634,7 @@ async function assignFormalDealIdUnlocked(placeholderId, tradeCount){
     return { rows, maxNum, byNum };
   };
   const MAX_ATTEMPTS = 6;
-  let lastClaimed = null;
+  let ourRowIdx = null;   // physical row indexes of THIS agreement, fixed on the first claim
   for(let attempt = 0; attempt < MAX_ATTEMPTS; attempt++){
     const s1 = await scan();
     // The superadmin-set starting number is a floor: it only matters while
@@ -5649,8 +5649,11 @@ async function assignFormalDealIdUnlocked(placeholderId, tradeCount){
     // at the end of approveDeal), so any other approval scanning from now on
     // sees it as taken. Rows are found by the submit-time placeholder, or by
     // the previously-claimed number when retrying after a conflict.
+    // Our rows are identified by physical row index (fixed on the first
+    // attempt) — NOT by Deal ID text, because after a clash a competitor's rows
+    // can carry the very same ID string.
     const ours = s1.rows
-      .filter(r => { const id = String(r.values[0][MC.dealId] || '').trim(); return id === placeholderId || (lastClaimed && id === lastClaimed); })
+      .filter(r => ourRowIdx ? ourRowIdx.has(r.index) : String(r.values[0][MC.dealId] || '').trim() === placeholderId)
       .sort((a,b)=> a.index - b.index);
     if(!ours.length) throw new Error('Could not find this agreement\'s rows to assign a Deal ID — please refresh and try again.');
     for(const r of ours){
@@ -5659,8 +5662,8 @@ async function assignFormalDealIdUnlocked(placeholderId, tradeCount){
       if(v[MC.generatedHtml]) v[MC.generatedHtml] = patchDealIdInGeneratedHtml(v[MC.generatedHtml], claimedId);
       await updateCanonicalTableRow(dealLogTableName(), r.index, v);
     }
-    lastClaimed = claimedId;
-    const ourIdx = new Set(ours.map(r=>r.index));
+    if(!ourRowIdx) ourRowIdx = new Set(ours.map(r=>r.index));
+    const ourIdx = ourRowIdx;
     const ourMin = ours[0].index;
 
     // VERIFY: wait a moment so a competing approval's claim can land, then
@@ -11423,7 +11426,7 @@ document.addEventListener('input', (e)=>{
 
 /* COD (if applicable) — the user just ticks "Applicable" and picks a year;
    this composes the actual string that gets written into the generated
-   table and to SharePoint ("1 Jan {year} or newer", or "{d Mon yyyy} or newer" if a specific date is picked, or "N/A" if not
+   table and to SharePoint ("1 Jan {year} or newer", or "N/A" if not
    applicable). The hidden t{n}-m-cod field holds that composed string and
    is what every existing consumer already reads via val('t{n}-m-cod'), so
    nothing downstream (table rendering, SharePoint row, validation) needs
@@ -11437,8 +11440,6 @@ function codHtml(n){
       '<div class="cod-year-wrap" id="t'+n+'-cod-year-wrap" style="display:none;margin-top:6px;">'+
         '<input type="text" inputmode="numeric" maxlength="4" placeholder="e.g. 2001" class="cod-year" id="t'+n+'-cod-year" data-trade="'+n+'"/>'+
         '<div class="cod-year-error" id="t'+n+'-cod-year-error">Please enter numbers only \u2014 a 4-digit year (e.g. 2001).</div>'+
-        '<div style="margin-top:8px;font-size:12px;color:var(--text-secondary);">Specific date instead of year (optional)</div>'+
-        '<input type="date" class="cod-date" id="t'+n+'-cod-date" data-trade="'+n+'" style="margin-top:4px;"/>'+
       '</div>'+
     '</div>';
 }
@@ -11454,20 +11455,11 @@ function updateCodValue(n){
   if(!hidden || !toggle) return;
   if(toggle.checked){
     if(yearWrap) yearWrap.style.display = '';
-    const dateInput = document.getElementById('t'+n+'-cod-date');
-    const dv = (dateInput && dateInput.value || '').trim(); // yyyy-mm-dd
     const y = (yearInput && yearInput.value || '').trim();
-    if(/^\d{4}-\d{2}-\d{2}$/.test(dv)){
-      // A specific date wins over the year-only entry → "15 Mar 2001 or newer"
-      const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-      hidden.value = parseInt(dv.slice(8,10),10)+' '+MON[parseInt(dv.slice(5,7),10)-1]+' '+dv.slice(0,4)+' or newer';
-    } else {
-      hidden.value = /^[0-9]{4}$/.test(y) ? ('1 Jan '+y+' or newer') : '';
-    }
+    hidden.value = /^[0-9]{4}$/.test(y) ? ('1 Jan '+y+' or newer') : '';
   } else {
     if(yearWrap) yearWrap.style.display = 'none';
     if(yearInput) yearInput.value = '';
-    const di = document.getElementById('t'+n+'-cod-date'); if(di) di.value = '';
     hidden.value = 'N/A';
   }
 }
@@ -11484,19 +11476,13 @@ function syncCodUiFromHidden(n){
   if(errEl) errEl.classList.remove('show');
   if(yearInput) yearInput.classList.remove('invalid-flash');
   if(!hidden || !toggle) return;
-  const dateInput = document.getElementById('t'+n+'-cod-date');
-  const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const m = String(hidden.value||'').match(/^(\d{1,2}) ([A-Za-z]{3}) (\d{4}) or newer$/);
-  const mi = m ? MON.indexOf(m[2].charAt(0).toUpperCase()+m[2].slice(1).toLowerCase()) : -1;
-  if(m && mi !== -1){
+  const m = String(hidden.value||'').match(/^1 Jan (\d{4}) or newer$/);
+  if(m){
     toggle.checked = true;
-    if(yearInput) yearInput.value = m[3];
-    const isJan1 = (parseInt(m[1],10)===1 && mi===0);
-    if(dateInput) dateInput.value = isJan1 ? '' : (m[3]+'-'+String(mi+1).padStart(2,'0')+'-'+String(parseInt(m[1],10)).padStart(2,'0'));
+    if(yearInput) yearInput.value = m[1];
     if(yearWrap) yearWrap.style.display = '';
   } else {
     toggle.checked = false;
-    if(dateInput) dateInput.value = '';
     if(yearInput) yearInput.value = '';
     if(yearWrap) yearWrap.style.display = 'none';
   }
@@ -11505,21 +11491,10 @@ document.addEventListener('change', (e)=>{
   const ct = e.target.closest('.cod-toggle');
   if(ct) updateCodValue(ct.getAttribute('data-trade'));
 });
-document.addEventListener('change', (e)=>{
-  const cd = e.target.closest('.cod-date');
-  if(cd){
-    const n = cd.getAttribute('data-trade');
-    const yearInput = document.getElementById('t'+n+'-cod-year');
-    if(yearInput && cd.value) yearInput.value = cd.value.slice(0,4);
-    updateCodValue(n);
-  }
-});
 document.addEventListener('input', (e)=>{
   const yi = e.target.closest('.cod-year');
   if(yi){
     const n = yi.getAttribute('data-trade');
-    // typing a year means year-only → drop any specific date
-    const di0 = document.getElementById('t'+n+'-cod-date'); if(di0) di0.value = '';
     const errEl = document.getElementById('t'+n+'-cod-year-error');
     const hadNonDigit = /[^0-9]/.test(yi.value);
     const cleaned = yi.value.replace(/[^0-9]/g,'').slice(0,4);
@@ -13282,65 +13257,6 @@ function toDateInputValue(v){
   if(/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0,10);
   return '';
 }
-
-/* COD widget for the "Edit & resend" (full edit) and superadmin recap forms —
-   same Applicable tick + year + optional specific date as the create form
-   (see codHtml), but keyed by the form's id prefix `idp`. The hidden input
-   id=idp+'cod' holds the composed string ("N/A", "1 Jan 2001 or newer",
-   "15 Mar 2001 or newer"), which is what rv(idp+'cod') already reads on
-   save. A legacy free-text value is kept untouched until the user changes
-   the widget. */
-const RCOD_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-function recapCodHtml(idp, value){
-  const val0 = String(value||'').trim();
-  const m = val0.match(/^(\d{1,2}) ([A-Za-z]{3}) (\d{4}) or newer$/);
-  const mi = m ? RCOD_MON.indexOf(m[2].charAt(0).toUpperCase()+m[2].slice(1).toLowerCase()) : -1;
-  const parsed = !!(m && mi !== -1);
-  const legacy = !parsed && val0 && val0.toUpperCase() !== 'N/A';
-  const checked = parsed || legacy;
-  const year = parsed ? m[3] : '';
-  const isJan1 = parsed && parseInt(m[1],10)===1 && mi===0;
-  const dateVal = (parsed && !isJan1) ? (m[3]+'-'+String(mi+1).padStart(2,'0')+'-'+String(parseInt(m[1],10)).padStart(2,'0')) : '';
-  return '<div class="rcod-field" data-rcod="'+escapeHtml(idp)+'">'+
-    '<input type="hidden" id="'+escapeHtml(idp)+'cod" value="'+escapeHtml(val0||'N/A')+'"/>'+
-    '<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:400;cursor:pointer;">'+
-      '<input type="checkbox" class="rcod-toggle" style="width:auto;margin:0;"'+(checked?' checked':'')+'> Applicable</label>'+
-    '<div class="rcod-wrap" style="margin-top:6px;'+(checked?'':'display:none;')+'">'+
-      '<input type="text" inputmode="numeric" maxlength="4" placeholder="e.g. 2001" class="rcod-year" value="'+escapeHtml(year)+'"/>'+
-      (legacy ? '<div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">Current value: '+escapeHtml(val0)+' (pick a year or date to replace it)</div>' : '')+
-      '<div style="margin-top:8px;font-size:12px;color:var(--text-secondary);">Specific date instead of year (optional)</div>'+
-      '<input type="date" class="rcod-date" value="'+dateVal+'" style="margin-top:4px;"/>'+
-    '</div></div>';
-}
-function recapCodUpdate(box, fromDate){
-  const hidden = box.querySelector('input[type="hidden"]');
-  const tog = box.querySelector('.rcod-toggle');
-  const yi = box.querySelector('.rcod-year');
-  const di = box.querySelector('.rcod-date');
-  const wrap = box.querySelector('.rcod-wrap');
-  if(tog.checked){
-    wrap.style.display = '';
-    if(fromDate && di.value) yi.value = di.value.slice(0,4);
-    const dv = di.value.trim(), y = yi.value.trim();
-    if(/^\d{4}-\d{2}-\d{2}$/.test(dv)) hidden.value = parseInt(dv.slice(8,10),10)+' '+RCOD_MON[parseInt(dv.slice(5,7),10)-1]+' '+dv.slice(0,4)+' or newer';
-    else hidden.value = /^[0-9]{4}$/.test(y) ? ('1 Jan '+y+' or newer') : '';
-  } else {
-    wrap.style.display = 'none'; yi.value = ''; di.value = ''; hidden.value = 'N/A';
-  }
-}
-document.addEventListener('change', (e)=>{
-  const box = e.target.closest && e.target.closest('.rcod-field'); if(!box) return;
-  if(e.target.classList.contains('rcod-toggle')) recapCodUpdate(box, false);
-  else if(e.target.classList.contains('rcod-date')) recapCodUpdate(box, true);
-});
-document.addEventListener('input', (e)=>{
-  const box = e.target.closest && e.target.closest('.rcod-field'); if(!box) return;
-  if(e.target.classList.contains('rcod-year')){
-    e.target.value = e.target.value.replace(/[^0-9]/g,'').slice(0,4);
-    box.querySelector('.rcod-date').value = '';
-    recapCodUpdate(box, false);
-  }
-});
 function recapEditFieldHtml(label, inputHtml){
   return '<div><label>'+escapeHtml(label)+'</label>'+inputHtml+'</div>';
 }
@@ -13403,7 +13319,7 @@ function recapEditFormHtml(dealId, sortedGroup){
       recapEditFieldHtml('Payment term', '<input type="text" id="'+idp+'payterm" value="'+escapeHtml(v[MC.paymentTerm]||'')+'"/>')+
       recapEditFieldHtml('Delivery start date', '<input type="date" id="'+idp+'dstart" value="'+escapeHtml(toDateInputValue(v[MC.deliveryStart]))+'"/>')+
       recapEditFieldHtml('Delivery end date', '<input type="date" id="'+idp+'dend" value="'+escapeHtml(toDateInputValue(v[MC.deliveryEnd]))+'"/>')+
-      (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', recapCodHtml(idp, v[MC.cod])))+
+      (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', '<input type="text" id="'+idp+'cod" value="'+escapeHtml(v[MC.cod]||'')+'"/>'))+
       (isCC ? '' : '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Product flags', dealFlagsCheckboxesHtml(idp, v.__flags))+'</div>')+
       recapEditFieldHtml('Special remarks', '<textarea id="'+idp+'remarks">'+escapeHtml(v[MC.specialReq]||'')+'</textarea>')+
     '</div></div>';
@@ -13460,14 +13376,6 @@ async function saveRecapEdits(dealId, sortedGroup, containerEl, onSaved){
   const reTag =await resolveTagBdWrite(dealLogTableName(), rv('re-h-tag-bd'), dealTaggedBd(sortedGroup), hBd);
   if(reTag && reTag.error){ errEl.textContent = reTag.error; errEl.style.display = 'block'; return; }
   const reFlagList = isCC ? [] : sortedGroup.map((_, k) => readDealFlagsFromForm('re-t'+(k+1)+'-'));
-  if(!isCC){
-    for(let k = 0; k < sortedGroup.length; k++){
-      if(!rv('re-t'+(k+1)+'-cod')){
-        errEl.textContent = 'Product '+(k+1)+': COD — you ticked Applicable, please enter a 4-digit year or pick a specific date (or untick Applicable).';
-        errEl.style.display = 'block'; return;
-      }
-    }
-  }
   for(let k = 0; k < reFlagList.length; k++){
     if((reFlagList[k].hourly || reFlagList[k].newDevice) && !flagRemarksOk(rv('re-t'+(k+1)+'-remarks'))){
       errEl.textContent = 'Product '+(k+1)+': please write the details in Special remarks (required when '+dealFlagLabels(reFlagList[k]).join(' / ')+' is ticked).';
@@ -14015,7 +13923,7 @@ function fullEditFormHtml(dealId, sortedGroup){
       recapEditFieldHtml('Payment term', '<input type="text" id="'+idp+'payterm" value="'+escapeHtml(v[MC.paymentTerm]||'')+'"/>')+
       recapEditFieldHtml('Delivery start date', '<input type="date" id="'+idp+'dstart" value="'+escapeHtml(toDateInputValue(v[MC.deliveryStart]))+'"/>')+
       recapEditFieldHtml('Delivery end date', '<input type="date" id="'+idp+'dend" value="'+escapeHtml(toDateInputValue(v[MC.deliveryEnd]))+'"/>')+
-      (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', recapCodHtml(idp, v[MC.cod])))+
+      (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', '<input type="text" id="'+idp+'cod" value="'+escapeHtml(v[MC.cod]||'')+'"/>'))+
       (isCC ? '' : '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Product flags', dealFlagsCheckboxesHtml(idp, v.__flags))+'</div>')+
       recapEditFieldHtml('Special remarks', '<textarea id="'+idp+'remarks">'+escapeHtml(v[MC.specialReq]||'')+'</textarea>')+
     '</div>'+
@@ -14304,10 +14212,7 @@ async function saveFullEditAndResubmit(dealId, sortedGroup){
       values[MC.paymentTerm] = rv(idp+'payterm');
       values[MC.deliveryStart] = rv(idp+'dstart');
       values[MC.deliveryEnd] = rv(idp+'dend');
-      if(!isCC){
-        if(!rv(idp+'cod')) throw new Error('COD: you ticked Applicable — please enter a 4-digit year or pick a specific date (or untick Applicable).');
-        values[MC.cod] = rv(idp+'cod');
-      }
+      if(!isCC) values[MC.cod] = rv(idp+'cod');
 
       const remarksRaw = rv(idp+'remarks');
       values[MC.specialReq] = (!remarksRaw || remarksRaw.toUpperCase() === 'NA') ? 'N/A' : remarksRaw;
@@ -14633,7 +14538,7 @@ function tradeFieldDefs(i){
     {ids:['t'+i+'-payterm'], label:'Payment term'},
     {ids:['t'+i+'-dstart'], label:'Delivery start date'},
     {ids:['t'+i+'-dend'], label:'Delivery end date'},
-    {ids:['t'+i+'-m-cod'], label:'COD (if applicable) — enter a year or pick a date, or untick Applicable'}
+    {ids:['t'+i+'-m-cod'], label:'COD (if applicable)'}
   ];
 
   // Buyer Receiving Account / Seller Transfer Account is compulsory for every
@@ -16754,39 +16659,74 @@ function assetIdRunningNumber(raw){
   const m = /^(?:A(?:OP|SM|PS))?(\d{5})-/i.exec(String(raw || '').trim());
   return m ? m[1] : null;
 }
-async function assignFormalAssetId(placeholderId, productCount, agreementType){
+// Serialised in this browser (same idea as assignFormalDealId): back-to-back
+// approvals can't pick the same number. Other browsers/users are covered by
+// the claim-then-verify step inside.
+let assetIdAssignChain = Promise.resolve();
+function assignFormalAssetId(placeholderId, productCount, agreementType){
+  const run = assetIdAssignChain.then(()=> assignFormalAssetIdUnlocked(placeholderId, productCount, agreementType));
+  assetIdAssignChain = run.catch(()=>{});
+  return run;
+}
+async function assignFormalAssetIdUnlocked(placeholderId, productCount, agreementType){
+  const typeCode = ASSET_ID_TYPE_CODE[agreementType] || '';
+  const devices = String(parseInt(productCount,10) || 1).padStart(3,'0');
   // Asset ID must stay globally unique across all 3 split tables, so every
   // scan pulls all three and merges them before computing the next number.
   const scan = async () => {
-    const allRows = [];
+    const entries = [];   // { type, table, mc, index, values, id }
     for(const type of ASSET_ALL_TYPES){
-      const rows = await getTableRows(ASSET_TABLE_BY_TYPE[type]);
+      const table = ASSET_TABLE_BY_TYPE[type];
       const mc = ASSET_MC_BY_TYPE[type];
-      rows.forEach(r => allRows.push(String(r.values[0][mc.assetId] || '').trim()));
+      const rows = await getTableRows(table);
+      rows.forEach(r => entries.push({ type, table, mc, index:r.index, values:r.values[0], id:String(r.values[0][mc.assetId] || '').trim() }));
     }
     let maxNum = 0;
-    const takenNums = new Set();
-    allRows.forEach(raw=>{
-      if(isPendingAssetId(raw)) return;
-      const num = assetIdRunningNumber(raw);
+    const byNum = {};   // 5-digit number -> array of "table:index" keys using it
+    entries.forEach(e=>{
+      if(isPendingAssetId(e.id)) return;
+      const num = assetIdRunningNumber(e.id);
       if(num === null) return;
       const n = parseInt(num, 10);
       if(n > maxNum) maxNum = n;
-      takenNums.add(num);
+      (byNum[num] = byNum[num] || []).push(e.table + ':' + String(e.index).padStart(9,'0'));
     });
-    return { maxNum, takenNums };
+    return { entries, maxNum, byNum };
   };
-  const first = await scan();
-  let candidate = Math.max(first.maxNum + 1, assetIdStartOverride || 0, ASSET_ID_FIRST_NUMBER);
-  const { takenNums } = await scan();
-  let padded = String(candidate).padStart(5,'0');
-  while(takenNums.has(padded)){
-    candidate += 1;
-    padded = String(candidate).padStart(5,'0');
+  const MAX_ATTEMPTS = 6;
+  let ourKeys = null;   // "table:row" keys of THIS agreement, fixed on the first claim
+  for(let attempt = 0; attempt < MAX_ATTEMPTS; attempt++){
+    const s1 = await scan();
+    let candidate = Math.max(s1.maxNum + 1, assetIdStartOverride || 0, ASSET_ID_FIRST_NUMBER);
+    let padded = String(candidate).padStart(5,'0');
+    while(s1.byNum[padded]){ candidate += 1; padded = String(candidate).padStart(5,'0'); }
+    const claimedId = 'A' + typeCode + padded + '-' + devices;
+
+    // CLAIM: write the number onto this agreement's rows straight away, so any
+    // other approval scanning from now on sees it as taken.
+    // Identified by table+row (not by ID text, which a competitor may share after a clash).
+    const keyOf = e => e.table + ':' + String(e.index).padStart(9,'0');
+    const ours = s1.entries.filter(e => ourKeys ? ourKeys.has(keyOf(e)) : e.id === placeholderId);
+    if(!ours.length) throw new Error('Could not find this asset agreement\'s rows to assign an Asset ID — please refresh and try again.');
+    for(const e of ours){
+      const v = e.values.slice();
+      v[e.mc.assetId] = claimedId;
+      await updateTableRow(e.table, e.index, v);
+    }
+    if(!ourKeys) ourKeys = new Set(ours.map(keyOf));
+    const ourMin = Array.from(ourKeys).sort()[0];
+
+    // VERIFY: wait so a competing approval's claim can land, then look for rows
+    // that are NOT ours but carry the same 5-digit number. The claim with the
+    // lower (table, row) key keeps it; the other backs off to the next number.
+    await new Promise(res => setTimeout(res, 1500 + Math.floor(Math.random()*500)));
+    const s2 = await scan();
+    const others = (s2.byNum[padded] || []).filter(k => !ourKeys.has(k));
+    if(!others.length) return claimedId;
+    if(ourMin < others.slice().sort()[0]) return claimedId; // we win; the other side will move
+    console.warn('Asset ID ' + claimedId + ' was claimed at the same time by another approval — retrying with the next free number.');
   }
-  const typeCode = ASSET_ID_TYPE_CODE[agreementType] || '';
-  const devices = String(parseInt(productCount,10) || 1).padStart(3,'0');
-  return 'A' + typeCode + padded + '-' + devices;
+  throw new Error('Could not secure a unique Asset ID (too many simultaneous approvals) — please try approving again in a moment.');
 }
 
 /* ---- Per-user draft (autosaves the in-progress Asset form into
@@ -16949,7 +16889,43 @@ async function loadAllAssetLogTables(){
     }
   }
   assetLogRowsCache = next;
+  try{ checkDuplicateAssetIds(next); }catch(e){ console.warn('Duplicate Asset ID check failed', e); }
 }
+// Safety net: the same 5-digit Asset number on rows from different submitters
+// (or different agreement types) means two separate agreements were issued one
+// number. Shown to admins at the top of the Asset tab.
+function checkDuplicateAssetIds(byType){
+  const panel = document.getElementById('tab-panel-asset');
+  if(!panel) return;
+  let el = document.getElementById('dup-assetid-banner');
+  if(!el){
+    el = document.createElement('div');
+    el.id = 'dup-assetid-banner';
+    el.style.cssText = 'display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #d9a441;background:#fff6e0;color:#6b4a00;border-radius:6px;font-size:13px;';
+    panel.insertBefore(el, panel.firstChild);
+  }
+  const bySub = {};
+  ASSET_ALL_TYPES.forEach(type=>{
+    const mc = ASSET_MC_BY_TYPE[type];
+    (byType[type] || []).forEach(r=>{
+      const id = String(r.values[0][mc.assetId] || '').trim();
+      if(!id || isPendingAssetId(id)) return;
+      const num = assetIdRunningNumber(id);
+      if(num === null) return;
+      (bySub[num] = bySub[num] || new Set()).add(type + '|' + String(r.values[0][mc.submittedBy] || '').trim().toLowerCase());
+    });
+  });
+  const dups = Object.keys(bySub).filter(k => bySub[k].size > 1);
+  if(isAdmin && dups.length){
+    el.innerHTML = '<strong>Duplicate Asset ID number detected:</strong> ' + dups.map(escapeHtml).join(', ') +
+      ' — rows from different submitters/agreement types share this number. Please re-number one of them in the workbook.';
+    el.style.display = 'block';
+  }else{
+    el.style.display = 'none';
+    el.innerHTML = '';
+  }
+}
+
 // Returns { type, rows } for the first agreement type whose cached table has
 // rows matching assetId, sorted by row index — or null if not found in any
 // of the 3 cached tables.
@@ -17689,10 +17665,14 @@ async function approveAssetDeal(assetId, file, l3Details){
   else if(currentStatus === STATUS_PENDING_3){ nextStatus = STATUS_APPROVED; byCol = mc.approvedBy3; dateCol = mc.approvedDate3; }
   else throw new Error('This asset agreement is not waiting on an approval (current status: ' + (currentStatus || 'Unknown') + ').');
   let assignedAssetId = null;
-  if(currentStatus === STATUS_PENDING_1){
+  // A formal Asset ID is assigned only for a brand-new agreement still on its
+  // submit-time placeholder (PND_...). An agreement that already has a real
+  // Asset ID (e.g. reverted, edited and resubmitted back to Level 1) must keep
+  // it — the ID always follows the same agreement and never changes.
+  if(currentStatus === STATUS_PENDING_1 && isPendingAssetId(assetId)){
     assignedAssetId = await assignFormalAssetId(assetId, matching.length, type);
   }
-  const recheck = await findAssetRowGroupLive(assetId);
+  const recheck = await findAssetRowGroupLive(assignedAssetId || assetId);
   const recheckStatus = recheck ? recheck.rows[0].values[0][mc.status] : undefined;
   if(recheckStatus !== currentStatus){
     throw new Error('This asset agreement was already actioned by someone else a moment ago (it is now at: ' + (recheckStatus || 'an unknown stage') + '). Your approval was not applied — please refresh and try again.');
