@@ -2985,11 +2985,11 @@ async function notifySubmitter(status, dealId, submitterEmail, reason){
   const subject = (isReverted ? 'Changes requested — ' : 'Rejected — ') + (isPendingDealId(dealId) ? 'agreement' : 'Deal ID ' + displayId);
   const html = isReverted
     ? '<p>' + label + ' has been sent back to you by Admin Level ' + revertInfo.level + ' for some changes — it has <strong>not</strong> been rejected, and ' + revertInfo.standing + '.</p>' +
-      (reason ? '<p><strong>Comment:</strong> ' + escapeHtml(reason) + '</p>' : '') +
+      (reason ? '<p><strong>Comment:</strong><br>' + escapeHtmlMultiline(reason) + '</p>' : '') +
       '<p>Open "My saved confirmations" in the Trade Confirmation app and use "Edit &amp; resend" on this deal to make the change — it goes straight back to Pending ' + revertInfo.resubmitTo + '.</p>' +
       '<p><a href="' + link + '">Open it in the Trade Confirmation app</a></p>'
     : '<p>' + label + ' has been rejected.</p>' +
-      (reason ? '<p><strong>Reason:</strong> ' + escapeHtml(reason) + '</p>' : '') +
+      (reason ? '<p><strong>Reason:</strong><br>' + escapeHtmlMultiline(reason) + '</p>' : '') +
       '<p><a href="' + link + '">View it in the Trade Confirmation app</a></p>';
   addNotification([email], isReverted ? 'reverted' : 'rejected', dealId,
     (isReverted ? 'Changes requested on ' : 'Rejected: ') + displayId + (reason ? ' — ' + reason : ''), {}).catch(()=>{});
@@ -3183,7 +3183,7 @@ async function notifyChangeSubmitter(dealId, submitterEmail, outcome, reason){
   const subject = (applied ? 'Change approved — ' : 'Change rejected — ') + displayId;
   const html = '<p>Your requested BD source matching change for ' + label + ' has been ' +
       (applied ? 'approved and applied.' : 'rejected.') + '</p>' +
-    (!applied && reason ? '<p><strong>Reason:</strong> ' + escapeHtml(reason) + '</p>' : '') +
+    (!applied && reason ? '<p><strong>Reason:</strong><br>' + escapeHtmlMultiline(reason) + '</p>' : '') +
     '<p><a href="' + link + '">View it in the Trade Confirmation app</a></p>';
   try{
     await sendMailGraph([email], subject, html);
@@ -3637,11 +3637,11 @@ async function notifySubmitterAsset(status, assetId, submitterEmail, reason){
   const subject = (isReverted ? 'Changes requested — ' : 'Rejected — ') + (isPendingAssetId(assetId) ? 'asset agreement' : 'Asset ID ' + displayId);
   const html = isReverted
     ? '<p>' + label + ' has been sent back to you by Admin Level ' + revertInfo.level + ' for some changes — it has <strong>not</strong> been rejected, and ' + revertInfo.standing + '.</p>' +
-      (reason ? '<p><strong>Comment:</strong> ' + escapeHtml(reason) + '</p>' : '') +
+      (reason ? '<p><strong>Comment:</strong><br>' + escapeHtmlMultiline(reason) + '</p>' : '') +
       '<p>Open "My saved confirmations" in the Trade Confirmation app and use "Edit &amp; resend" on this asset agreement to make the change — it goes straight back to Pending ' + revertInfo.resubmitTo + '.</p>' +
       '<p><a href="' + link + '">Open it in the Trade Confirmation app</a></p>'
     : '<p>' + label + ' has been rejected.</p>' +
-      (reason ? '<p><strong>Reason:</strong> ' + escapeHtml(reason) + '</p>' : '') +
+      (reason ? '<p><strong>Reason:</strong><br>' + escapeHtmlMultiline(reason) + '</p>' : '') +
       '<p><a href="' + link + '">View it in the Trade Confirmation app</a></p>';
   addNotification([email], isReverted ? 'reverted' : 'rejected', assetId,
     (isReverted ? 'Changes requested on ' : 'Rejected: ') + (isPendingAssetId(assetId) ? 'your asset agreement' : 'Asset ' + displayId) + (reason ? ' — ' + reason : ''), {}).catch(()=>{});
@@ -6641,12 +6641,12 @@ async function notifyOtherLevelCancellation(dealId, stage, step, justification, 
     subject = 'FYI: ' + labelText + ' cancelled';
     html = '<p>Admin Level ' + stage.level + ' (' + who + ') has <strong>confirmed</strong> BD\'s request to cancel ' + labelHtml + '. The deal is now Cancelled.</p>' +
       (justification ? '<p><strong>BD justification:</strong> ' + escapeHtml(justification) + '</p>' : '') +
-      (comment ? '<p><strong>Level ' + stage.level + ' comment:</strong> ' + escapeHtml(comment) + '</p>' : '');
+      (comment ? '<p><strong>Level ' + stage.level + ' comment:</strong> ' + escapeHtmlMultiline(comment) + '</p>' : '');
   } else {
     inApp = 'Cancellation declined on ' + labelText + ' — back to ' + stage.from + '.' + (comment ? ' ' + comment : '');
     subject = 'FYI: cancellation declined — ' + labelText;
     html = '<p>Admin Level ' + stage.level + ' (' + who + ') has <strong>declined</strong> BD\'s request to cancel ' + labelHtml + '. It is back at ' + escapeHtml(stage.from) + '.</p>' +
-      (comment ? '<p><strong>Level ' + stage.level + ' comment:</strong> ' + escapeHtml(comment) + '</p>' : '');
+      (comment ? '<p><strong>Level ' + stage.level + ' comment:</strong> ' + escapeHtmlMultiline(comment) + '</p>' : '');
   }
   addNotification(toEmails, 'cancel_fyi', dealId, inApp, {}).catch(()=>{});
   try{
@@ -6674,9 +6674,9 @@ async function notifyCancellationOutcome(dealId, stage, confirmed, requestedBy, 
   const html = confirmed
     ? '<p>Your request to cancel ' + labelHtml + ' has been <strong>confirmed</strong> by Admin Level ' + stage.level + ' (' + escapeHtml(currentAccount.username || '') + '). The deal is now Cancelled.</p>' +
       (justification ? '<p><strong>Your justification:</strong> ' + escapeHtml(justification) + '</p>' : '') +
-      (comment ? '<p><strong>Level ' + stage.level + ' comment:</strong> ' + escapeHtml(comment) + '</p>' : '')
+      (comment ? '<p><strong>Level ' + stage.level + ' comment:</strong> ' + escapeHtmlMultiline(comment) + '</p>' : '')
     : '<p>Your request to cancel ' + labelHtml + ' has been <strong>declined</strong> by Admin Level ' + stage.level + ' (' + escapeHtml(currentAccount.username || '') + '). It is back at ' + escapeHtml(stage.from) + ' and continues through normal approval.</p>' +
-      (comment ? '<p><strong>Level ' + stage.level + ' comment:</strong> ' + escapeHtml(comment) + '</p>' : '');
+      (comment ? '<p><strong>Level ' + stage.level + ' comment:</strong> ' + escapeHtmlMultiline(comment) + '</p>' : '');
   try{
     await sendMailGraph(toEmails, (confirmed ? 'Deal cancelled — ' : 'Cancellation declined — ') + labelText,
       html + '<p><a href="' + dealDeepLink(dealId) + '">Open it in the Trade Confirmation app</a></p>');
@@ -7512,7 +7512,7 @@ async function notifyDeliveryChangeSubmitter(dealId, recipients, outcome, reason
   const html = approved
     ? '<p>Admin Level 1 has approved your short-notice delivery date change for ' + label + '. It is now waiting on Admin Level 3 approval; the current delivery dates stay live until then.</p>'
     : '<p>Admin Level 1 has <strong>rejected</strong> your delivery date change for ' + label + ' because the new Delivery Start Date is within ' + DELIVERY_NOTICE_DAYS + ' days of today.</p>' +
-      '<p><strong>Level 1 comment:</strong> ' + escapeHtml(reason || '') + '</p>' +
+      '<p><strong>Level 1 comment:</strong> ' + escapeHtmlMultiline(reason || '') + '</p>' +
       '<p>The deal is unchanged and is back with you. Open it, press “Request edit”, and either:</p>' +
       '<ol><li>choose a Delivery Start Date <strong>more than ' + DELIVERY_NOTICE_DAYS + ' days from today</strong> (no Level 1 approval needed, it goes to Level 3), or</li>' +
       '<li>keep a date within ' + DELIVERY_NOTICE_DAYS + ' days and submit it again with a <strong>reason</strong> for Admin Level 1 approval.</li></ol>';
@@ -8277,7 +8277,7 @@ function renderDealTimelinePanelHtml(v, status, rows){
         '<div class="deal-timeline-v-dot-col"><div class="deal-timeline-v-dot"></div>'+(isLast?'':'<div class="deal-timeline-v-line"></div>')+'</div>'+
         '<div class="deal-timeline-v-body">'+
           '<div class="deal-timeline-v-label">'+escapeHtml(s.label)+'</div>'+
-          (s.note ? '<div class="deal-timeline-v-note">'+escapeHtml(s.note)+'</div>' : '')+
+          (s.note ? '<div class="deal-timeline-v-note">'+escapeHtmlMultiline(s.note)+'</div>' : '')+
           (s.date ? '<div class="deal-timeline-v-date">'+escapeHtml(formatStoredDateTime(s.date))+(s.state==='onhold' && s.by ? ' · '+escapeHtml(s.by) : '')+'</div>' : '')+
         '</div>'+
       '</div>';
@@ -8529,7 +8529,7 @@ function renderHistoryTable(el, groups, opts){
     const redemptionRet = (redemptionApplies && !redemptionConf) ? dealRedemptionReturn(g.rows) : null;
     const redemptionBadge = redemptionInfo
       ? (redemptionRet
-          ? '<div style="font-size:11px;color:#7a3b12;margin-top:2px;">↩ Redemption Docs returned'+(redemptionRet.by?' by '+escapeHtml(redemptionRet.by):'')+': '+escapeHtml(redemptionRet.comment)+'</div>'
+          ? '<div style="font-size:11px;color:#7a3b12;margin-top:2px;">↩ Redemption Docs returned'+(redemptionRet.by?' by '+escapeHtml(redemptionRet.by):'')+': '+escapeHtmlMultiline(redemptionRet.comment)+'</div>'
           : redemptionConf
           ? '<div style="font-size:11px;color:#1f7a4d;margin-top:2px;">✓ Redemption completed — confirmed'+(redemptionConf.by?' by '+escapeHtml(redemptionConf.by):'')+(redemptionConf.date?' · '+escapeHtml(formatStoredDateTime(redemptionConf.date)):'')+'</div>'
           : redemptionInfo.complete
@@ -8594,14 +8594,14 @@ function renderHistoryTable(el, groups, opts){
     if(status === STATUS_REJECTED && v[MC.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<div style="background:#fdecea;border:1px solid #e2a49a;color:#8a2d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
-        '<strong>Rejected'+(v[MC.rejectedBy]?(' by '+escapeHtml(v[MC.rejectedBy])):'')+':</strong> '+escapeHtml(v[MC.rejectReason]) +
+        '<strong>Rejected'+(v[MC.rejectedBy]?(' by '+escapeHtml(v[MC.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[MC.rejectReason]) +
         '</div></td></tr>';
     }
     if(isPendingCancelStatus(status) && v[MC.rejectReason]){
       const cStage = cancelStagePending(status);
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<div style="background:#fdecea;border:1px solid #e2a49a;color:#8a2d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
-        '<strong>BD rejected this deal'+(v[MC.rejectedBy]?(' — '+escapeHtml(v[MC.rejectedBy])):'')+(v[MC.rejectedDate]?(' · '+escapeHtml(formatStoredDateTime(v[MC.rejectedDate]))):'')+':</strong> '+escapeHtml(v[MC.rejectReason]) +
+        '<strong>BD rejected this deal'+(v[MC.rejectedBy]?(' — '+escapeHtml(v[MC.rejectedBy])):'')+(v[MC.rejectedDate]?(' · '+escapeHtml(formatStoredDateTime(v[MC.rejectedDate]))):'')+':</strong> '+escapeHtmlMultiline(v[MC.rejectReason]) +
         ' <em>'+(isCancelDecision ? 'Confirm to cancel the deal, or Decline to send it back to '+escapeHtml(cStage.from)+'.' : 'Waiting on Admin Level '+cStage.level+' to confirm the cancellation.')+'</em>' +
         '</div></td></tr>';
     }
@@ -8625,7 +8625,7 @@ function renderHistoryTable(el, groups, opts){
     if(rowRevertInfo && v[MC.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<div style="background:#fdf3e7;border:1px solid #e8c99a;color:#8a6d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
-        '<strong>Returned by Admin Level '+rowRevertInfo.level+(v[MC.rejectedBy]?(' — '+escapeHtml(v[MC.rejectedBy])):'')+':</strong> '+escapeHtml(v[MC.rejectReason]) +
+        '<strong>Returned by Admin Level '+rowRevertInfo.level+(v[MC.rejectedBy]?(' — '+escapeHtml(v[MC.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[MC.rejectReason]) +
         (isDealOwner ? ' <em>Use “Edit &amp; resend” below to make the change and resubmit — it goes straight back to Pending '+rowRevertInfo.resubmitTo+'.</em>' : '') +
         '</div></td></tr>';
     }
@@ -8636,7 +8636,7 @@ function renderHistoryTable(el, groups, opts){
     if((status === STATUS_APPROVED || status === STATUS_PENDING_3) && v[MC.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<div style="background:#fdecea;border:1px solid #e2a49a;color:#8a2d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
-        '<strong>Change request rejected'+(v[MC.rejectedBy]?(' by '+escapeHtml(v[MC.rejectedBy])):'')+':</strong> '+escapeHtml(v[MC.rejectReason]) +
+        '<strong>Change request rejected'+(v[MC.rejectedBy]?(' by '+escapeHtml(v[MC.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[MC.rejectReason]) +
         '</div></td></tr>';
     }
     if(status === STATUS_PENDING_CHANGE_3 || status === STATUS_PENDING_DELIVERY_1){
@@ -10097,7 +10097,7 @@ function openRedemptionModal(dealId, tableName){
   const ret = conf ? null : dealRedemptionReturn(rows);
   const banner = document.getElementById('redemption-modal-return-banner');
   if(ret){
-    banner.innerHTML = '<strong>Returned by Level 3' + (ret.by ? ' (' + escapeHtml(ret.by) + ')' : '') + ':</strong> ' + escapeHtml(ret.comment) +
+    banner.innerHTML = '<strong>Returned by Level 3' + (ret.by ? ' (' + escapeHtml(ret.by) + ')' : '') + ':</strong> ' + escapeHtmlMultiline(ret.comment) +
       '<div style="margin-top:4px;">Replace or remove the file(s) below, then press "Resubmit to Level 3".</div>';
     banner.style.display = 'block';
   } else {
@@ -12787,6 +12787,11 @@ function buildTable(){
 function escapeHtml(s){
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
+// Same as escapeHtml, but keeps the line breaks / paragraphs the admin typed in a
+// comment (revert comments etc.) instead of collapsing them into one block.
+function escapeHtmlMultiline(s){
+  return escapeHtml(s).replace(/\r\n|\r|\n/g,'<br>');
+}
 
 // Keeps the Preview card's title in sync with whichever Deal ID is currently
 // loaded into it — set on self-generate, and on "View" from the Approval
@@ -14073,14 +14078,14 @@ function openFullEditModal(dealId){
   if(currentStatus === STATUS_REVERTED_1){
     const revertComment = group[0].values[0][MC.rejectReason] || '';
     introEl.innerHTML = 'Admin Level 1 sent this back for changes instead of approving it — it has <strong>not</strong> been rejected, and no level has approved it yet, so nothing about the approval trail needs clearing. Fix whatever needs fixing below and it goes straight back to Pending Level 1 for Admin Level 1 to look at again, along with your note.' +
-      (revertComment ? '<br><br><strong>Admin Level 1’s comment:</strong> ' + escapeHtml(revertComment) : '');
+      (revertComment ? '<br><br><strong>Admin Level 1’s comment:</strong><br>' + escapeHtmlMultiline(revertComment) : '');
   } else if(currentStatus === STATUS_PENDING_1){
     introEl.innerHTML = 'Nothing has approved this deal yet, so you can still correct it. Saving keeps it at <strong>Pending Level 1</strong> (the Deal ID is still assigned when Level 1 approves), records exactly what changed in the deal\'s <strong>Edit history</strong>, and emails Admin Level 1 the change with your justification below.';
   } else if(currentStatus === STATUS_REVERTED_2 || currentStatus === STATUS_REVERTED_3){
     const revertComment = group[0].values[0][MC.rejectReason] || '';
     const standing = revertInfo ? revertInfo.standing : '';
     introEl.innerHTML = 'Admin Level ' + revertInfo.level + ' sent this back for changes instead of approving it — it has <strong>not</strong> been rejected, and ' + standing + '. Fix whatever needs fixing below and it goes straight back to Pending Level ' + revertInfo.resubmitTo + ' for Admin Level ' + revertInfo.level + ' to look at again, along with your note. <strong>Exception:</strong> changing the Order type sends it back to Pending Level 1 for full re-approval.' +
-      (revertComment ? '<br><br><strong>Admin Level ' + revertInfo.level + '’s comment:</strong> ' + escapeHtml(revertComment) : '');
+      (revertComment ? '<br><br><strong>Admin Level ' + revertInfo.level + '’s comment:</strong><br>' + escapeHtmlMultiline(revertComment) : '');
   } else {
     introEl.innerHTML = 'Admin Level 1 has already signed off on this deal. If you change the <strong>order type, volume, price (or currency) or vintage</strong>, the deal goes back through approval: the Status resets to <strong>Pending Level 1</strong>, any Level 2 sign-off already recorded (and the Level 2 agreement attachment) is cleared, and Admin Level 1 gets a fresh approval email along with your justification below. Any other change (e.g. BD source matching, registry, tech, dates) keeps Level 1\'s sign-off: the deal stays at <strong>Pending Level 2</strong> and Admin Level 2 is notified of the update. The Deal ID does not change either way. This full edit is only available before Level 2 acts. Once Level 2 or Level 3 has approved, use "Request edit" instead.';
   }
@@ -17896,7 +17901,7 @@ function syncAssetResubmitUi(){
   banner.innerHTML =
     '<div><strong>Editing ' + escapeHtml(isPendingAssetId(ctx.assetId) ? (info ? 'your reverted asset agreement' : 'your submitted asset agreement') : 'Asset ID ' + ctx.assetId) +
     '</strong>' + whoText + '</div>' +
-    (ctx.comment ? '<div style="margin-top:4px;"><strong>Comment:</strong> ' + escapeHtml(ctx.comment) + '</div>' : '') +
+    (ctx.comment ? '<div style="margin-top:4px;"><strong>Comment:</strong> ' + escapeHtmlMultiline(ctx.comment) + '</div>' : '') +
     (ctx.partial ? '<div style="margin-top:4px;">This agreement was saved before form copies were kept, so the details and devices were rebuilt from the saved record — please re-check <strong>Pricing &amp; Fees</strong> before resubmitting.</div>' : '') +
     '<div style="margin-top:8px;"><label for="asset-resubmit-justification" style="font-weight:600;margin:0 0 4px;display:block;">Reason for this change (required — saved in the edit history)</label>' +
       '<textarea id="asset-resubmit-justification" rows="2" style="width:100%;" placeholder="e.g. Corrected device capacity per signed agreement"></textarea></div>' +
@@ -18528,7 +18533,7 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
     if(status === STATUS_REJECTED && v[mc.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<div style="background:#fdecea;border:1px solid #e2a49a;color:#8a2d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
-        '<strong>Rejected'+(v[mc.rejectedBy]?(' by '+escapeHtml(v[mc.rejectedBy])):'')+':</strong> '+escapeHtml(v[mc.rejectReason]) +
+        '<strong>Rejected'+(v[mc.rejectedBy]?(' by '+escapeHtml(v[mc.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[mc.rejectReason]) +
         '</div></td></tr>';
     }
     if(String(v[mc.description] || '').trim() && (isOwner || isAdmin)){
@@ -18542,7 +18547,7 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
     if(rowRevertInfo && v[mc.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<div style="background:#fdf3e7;border:1px solid #e8c99a;color:#8a6d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
-        '<strong>Returned by Admin Level '+rowRevertInfo.level+(v[mc.rejectedBy]?(' — '+escapeHtml(v[mc.rejectedBy])):'')+':</strong> '+escapeHtml(v[mc.rejectReason]) +
+        '<strong>Returned by Admin Level '+rowRevertInfo.level+(v[mc.rejectedBy]?(' — '+escapeHtml(v[mc.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[mc.rejectReason]) +
         (isOwner ? ' <em>Use “Edit &amp; resend” to make the change and resubmit — it goes straight back to Pending '+rowRevertInfo.resubmitTo+'.</em>' : '') +
         '</div></td></tr>';
     }
