@@ -9365,21 +9365,22 @@ function srcVintageNoteFieldsHtml(idPrefix, key, opts){
   const techHtml = opts.techDynamic
     // "Edit details": options follow the Tech / Order type typed in the same
     // modal, so the wrap is always present and filled by refreshFeSrcTechUi.
-    ? '<div id="'+p+'-tech-wrap" class="src-tech-dyn" data-techfield="'+escapeHtml(opts.techField||'')+'" data-sel="'+escapeHtml(opts.tech||'')+'" style="display:none;"></div>'
+    ? '<div id="'+p+'-tech-wrap" class="src-tech-dyn" data-techfield="'+escapeHtml(opts.techField||'')+'" data-sel="'+escapeHtml(opts.tech||'')+'" style="display:none;margin-left:12px;"></div>'
     : techOpts.length
-    ? '<div id="'+p+'-tech-wrap" data-techopts="'+techOpts.join('/')+'" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;">'+
-        '<label style="margin:0;font-size:12px;min-width:52px;">Tech</label>'+
+    ? '<div id="'+p+'-tech-wrap" data-techopts="'+techOpts.join('/')+'" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-left:12px;">'+
+        '<label style="margin:0;font-size:12px;">Tech</label>'+
         techOpts.map(code =>
           '<label style="display:flex;align-items:center;gap:5px;font-size:13px;color:var(--text);cursor:pointer;font-weight:400;margin:0;">'+
             '<input type="checkbox" class="src-tech-cb" data-code="'+code+'" style="width:auto;margin:0;"'+(selTech.indexOf(code)!==-1?' checked':'')+'> '+escapeHtml(TECH_FULLNAMES[code]||code)+
           '</label>').join('')+
       '</div>'
     : '';
-  return techHtml+'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'+
+  return '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'+
       '<label style="margin:0;font-size:12px;min-width:52px;">Vintage</label>'+
       vintageMonthSelectHtml(p+'-vstart-m', a.m) + yearInput(p+'-vstart-y', a.y)+
       '<span style="font-size:12px;color:var(--text-secondary);">to</span>'+
       vintageMonthSelectHtml(p+'-vend-m', b.m) + yearInput(p+'-vend-y', b.y)+
+      techHtml+
     '</div>'+
     '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'+
       '<label style="margin:0;font-size:12px;min-width:52px;">Note</label>'+
@@ -12306,11 +12307,16 @@ function bdSourceBlockHtml(n, s){
       lockableField('Vintage end month &amp; year',
         '<div style="display:flex;gap:6px;">'+selectHtml('t'+key+'-m-vend-month', MONTHS, 'Dec')+comboHtml('t'+key+'-m-vend-year','t'+key+'-m-vend-year-list', YEARS, '2025')+'</div>',
         ['t'+key+'-m-vend-month','t'+key+'-m-vend-year'])+
+      '<div id="t'+key+'-m-tech-wrap" class="bd-src-tech-wrap" data-product="'+n+'" style="display:none;"></div>'+
       lockableField('Matching note', '<textarea id="t'+key+'-m-note" placeholder="Optional note" rows="3"></textarea>','t'+key+'-m-note')
         .replace('<div id=','<div style="grid-column:1 / -1;" id=')
     : '<div><label style="margin:0 0 6px;display:block;">Vintage start month &amp; year</label><div style="display:flex;gap:6px;">'+selectHtml('t'+key+'-m-vstart-month', MONTHS, 'Jan')+comboHtml('t'+key+'-m-vstart-year','t'+key+'-m-vstart-year-list', YEARS, '2025')+'</div></div>'+
       '<div><label style="margin:0 0 6px;display:block;">Vintage end month &amp; year</label><div style="display:flex;gap:6px;">'+selectHtml('t'+key+'-m-vend-month', MONTHS, 'Dec')+comboHtml('t'+key+'-m-vend-year','t'+key+'-m-vend-year-list', YEARS, '2025')+'</div></div>'+
+      '<div id="t'+key+'-m-tech-wrap" class="bd-src-tech-wrap" data-product="'+n+'" style="display:none;"></div>'+
       '<div style="grid-column:1 / -1;"><label style="margin:0 0 6px;display:block;">Matching note</label><textarea id="t'+key+'-m-note" placeholder="Optional note" rows="3"></textarea></div>';
+  // Stock-Out deals only: the per-source Tech cell (in vintageNoteHtml, right
+  // after Vintage end) is filled/hidden by refreshSrcTechUi, driven by the
+  // product's ticked Tech and the deal's Order Type.
   const fieldsHtml = (s === 1)
     ? lockableField('Buyer/Seller name', textHtml('t'+key+'-m-name','Name'),'t'+key+'-m-name')+
       lockableField('No of RECs', textHtml('t'+key+'-m-recs',''),'t'+key+'-m-recs')+
@@ -12332,10 +12338,6 @@ function bdSourceBlockHtml(n, s){
         '<button type="button" class="secondary remove-source-btn" data-product="'+n+'" data-source="'+s+'" style="padding:2px 8px;font-size:11px;color:#8a2d1f;border-color:#c1493a;">Remove source</button>'+
       '</div>' : '')+
     '<div class="grid">'+ sourceTickboxesHtml + fieldsHtml +'</div>'+
-    // Stock-Out deals only: which of the deal's techs this source was matched
-    // from. Filled/hidden by refreshSrcTechUi (driven by the product's ticked
-    // Tech and the deal's Order Type), so it's empty for everything else.
-    '<div id="t'+key+'-m-tech-wrap" class="bd-src-tech-wrap" data-product="'+n+'" style="display:none;margin-top:8px;"></div>'+
   '</div>';
 }
 // Rebuilds the per-source Tech tick-boxes for product n's matching sources.
@@ -14092,7 +14094,7 @@ function refreshFeSrcTechUi(){
     const prev = wrap.querySelector('input.src-tech-cb')
       ? Array.from(wrap.querySelectorAll('input.src-tech-cb:checked')).map(cb=>cb.getAttribute('data-code'))
       : String(wrap.getAttribute('data-sel')||'').split('/').map(x=>x.trim().toUpperCase()).filter(Boolean);
-    wrap.innerHTML = '<label style="margin:0;font-size:12px;min-width:52px;">Tech</label>'+
+    wrap.innerHTML = '<label style="margin:0;font-size:12px;">Tech</label>'+
       opts.map(code =>
         '<label style="display:flex;align-items:center;gap:5px;font-size:13px;color:var(--text);cursor:pointer;font-weight:400;margin:0;">'+
           '<input type="checkbox" class="src-tech-cb" data-code="'+code+'" style="width:auto;margin:0;"'+(prev.indexOf(code)!==-1?' checked':'')+'> '+escapeHtml(TECH_FULLNAMES[code]||code)+
