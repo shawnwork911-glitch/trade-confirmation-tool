@@ -1985,6 +1985,19 @@ function tcFileLinkHtml(url){
 // Also carries a staged Order Type change ({"orderType":"…"}) from "Request
 // edit", so Order Type needs no extra column of its own.
 const PENDING_SRC_COLUMN_NAME = 'Pending Source Vintage/Note';
+// ---- Per-BD-source Tech (Stock-Out deals only) ----
+// On a Stock-Out deal the deal's Tech can hold several techs ("SLR/WND"), so
+// each BD matching source records which tech(s) it was matched from. Stored
+// "; "-joined in the same source order as Buyer/Seller etc., each entry being
+// that source's tech code(s) joined by "/" (e.g. "SLR; WND/SLR"). Lives in ONE
+// column found by HEADER NAME (like Tagged BD In-charge) — add "Source Tech"
+// at the end of BOTH TradeDealLog and CCDealLog (and, to carry it onto the
+// approved list, a "Source Tech" column on that SharePoint list). Without the
+// column the rest of the app works as before; per-source Tech just isn't kept.
+// Read as values.__srcTech; written via values.__srcTechWrite, otherwise
+// preserved exactly as last read. A change staged for Level 3 approval is
+// carried in the pending-source JSON as "stech".
+const SRC_TECH_COLUMN_NAME = 'Source Tech';
 // ---- Product flags: Hourly Deal / New Device (RECs only, per product) ----
 // Two tickboxes for EACH RECs product. Stored on that product row as "Yes"
 // (or blank) in two columns located by HEADER NAME, same approach as the
@@ -3168,6 +3181,7 @@ function pendingChangeDiffLines(values){
       ['Source Vintage End', normSrcVintage(values[MC.sourceVintageEnd]), normSrcVintage(ps.vend)],
       ['Source Matching Note', normSrcNote(values[MC.sourceMatchNote]), normSrcNote(ps.note)]
     ];
+    if(ps.hasSrcTech) pairs.push(['Source Tech', normSrcNote(srcTechOfValues(values)), normSrcNote(ps.stech)]);
     pairs.forEach(([label, a, b]) => { if(a !== b) out.push(label + ': ' + (a||'(blank)') + ' → ' + (b||'(blank)')); });
   }
   deliveryDiffPairs(values, ps).forEach(([label, a, b]) => out.push(label + ': ' + (a||'(blank)') + ' → ' + (b||'(blank)')));
@@ -4095,6 +4109,9 @@ async function addApprovedDealToList(values, changeNote, opts){
         'No of VCUs': recMatch.noOfRecs,
         'Which deal': recMatch.whichDeal,
         'BD Source Vintage': recMatch.vintage,
+        // Per-source Tech (Stock-Out deals) — skipped with a console note if the
+        // list has no "Source Tech" column.
+        'Source Tech': srcTechOfValues(values),
         'Status': values[MC.status],
         'Submitted By': values[MC.submittedBy],
         'Submitted Date': values[MC.submittedDate],
@@ -4144,6 +4161,9 @@ async function addApprovedDealToList(values, changeNote, opts){
         'No of RECs': recMatch.noOfRecs,
         'Which deal': recMatch.whichDeal,
         'BD Source Vintage': recMatch.vintage,
+        // Per-source Tech (Stock-Out deals) — skipped with a console note if the
+        // list has no "Source Tech" column.
+        'Source Tech': srcTechOfValues(values),
         'Status': values[MC.status],
         'Submitted By': values[MC.submittedBy],
         'Submitted Date': values[MC.submittedDate],
@@ -4325,6 +4345,29 @@ function tcFileColumnIndex(tableName){
   if(!names) return -1;
   return names.map(normalizeHeaderName).indexOf(normalizeHeaderName(TC_FILE_COLUMN_NAME));
 }
+function srcTechColumnIndex(tableName){
+  const names = tableColumnNamesCache[tableName];
+  if(!names) return -1;
+  return names.map(normalizeHeaderName).indexOf(normalizeHeaderName(SRC_TECH_COLUMN_NAME));
+}
+// Joins one tech entry per source ("; "), or '' when no source has any (so a
+// non-Stock-Out deal never stores a run of stray "; "s).
+function joinSrcTechList(list){
+  return list.some(t => String(t||'').trim()) ? list.map(t=>String(t||'').trim()).join('; ') : '';
+}
+// Copy of a row's values array that keeps the Source Tech read from the table
+// (a plain .slice() drops it), so the approved-list copy can still carry it.
+function cloneRowValues(src){
+  const c = src.slice();
+  if(src && src.__srcTech !== undefined) c.__srcTech = src.__srcTech;
+  return c;
+}
+// Current per-source Tech of a row's values: a pending write wins over what
+// was last read from the table.
+function srcTechOfValues(values){
+  if(!values) return '';
+  return ('__srcTechWrite' in values) ? String(values.__srcTechWrite||'') : String(values.__srcTech||'');
+}
 function pendingSrcColumnIndex(tableName){
   const names = tableColumnNamesCache[tableName];
   if(!names) return -1;
@@ -4340,6 +4383,7 @@ function parsePendingSrc(raw){
     // may stage only an Order Type change in this same JSON value — see
     // requestBdMatchChange). orderType: staged deal-level Order Type, '' if none.
     return { vstart: String(o.vstart || ''), vend: String(o.vend || ''), note: String(o.note || ''),
+      stech: String(o.stech || ''), hasSrcTech: ('stech' in o),
       hasSrc: ('vstart' in o) || ('vend' in o) || ('note' in o), orderType: String(o.orderType || ''),
       hasTransfer: ('transfer' in o), transfer: String(o.transfer || ''),
       // Staged Delivery Start/End Date (RECs, 3-day rule — see STATUS_PENDING_DELIVERY_1).
@@ -4660,6 +4704,7 @@ async function getCanonicalTableRows(tableName){
   const redIdx = redReqColumnIndexes(tableName);
   const tagIdx = tagBdColumnIndex(tableName);
   const pendSrcIdx = pendingSrcColumnIndex(tableName);
+  const srcTechIdx = srcTechColumnIndex(tableName);
   const tcIdx = tcFileColumnIndex(tableName);
   const flagIdx = dealFlagColumnIndexes(tableName);
   const cache = rawLogRowCache[tableName] = {};
@@ -4678,6 +4723,8 @@ async function getCanonicalTableRows(tableName){
     if(out.values && out.values[0]) out.values[0].__tagBd = tagIdx >= 0 ? String(raw[tagIdx] ?? '').trim() : '';
     // Staged per-source Vintage/Note (see PENDING_SRC_COLUMN_NAME).
     if(out.values && out.values[0]) out.values[0].__pendingSrc = pendSrcIdx >= 0 ? String(raw[pendSrcIdx] ?? '').trim() : '';
+    // Per-BD-source Tech (Stock-Out deals) — see SRC_TECH_COLUMN_NAME.
+    if(out.values && out.values[0]) out.values[0].__srcTech = srcTechIdx >= 0 ? String(raw[srcTechIdx] ?? '').trim() : '';
     // Trade Confirmation file link (Climate Impact X RECs deals).
     if(out.values && out.values[0]) out.values[0].__tcFile = tcIdx >= 0 ? String(raw[tcIdx] ?? '').trim() : '';
     // Hourly Deal / New Device flags (RECs) — read via dealFlags.
@@ -4691,6 +4738,7 @@ async function getCanonicalTableRows(tableName){
 async function addCanonicalTableRows(tableName, rowsArray){
   await getTableColumnCount(tableName, true); // fresh header names before mapping
   const tagIdx = tagBdColumnIndex(tableName);
+  const srcTechIdx = srcTechColumnIndex(tableName);
   const tcIdx = tcFileColumnIndex(tableName);
   const flagIdx = dealFlagColumnIndexes(tableName);
   const rawRows = rowsArray.map(v => {
@@ -4710,6 +4758,10 @@ async function addCanonicalTableRows(tableName, rowsArray){
     if(tcIdx >= 0 && ('__tcFileWrite' in v)){
       while(raw.length <= tcIdx) raw.push('');
       raw[tcIdx] = v.__tcFileWrite;
+    }
+    if(srcTechIdx >= 0 && ('__srcTechWrite' in v)){
+      while(raw.length <= srcTechIdx) raw.push('');
+      raw[srcTechIdx] = v.__srcTechWrite;
     }
     return raw;
   });
@@ -4766,6 +4818,15 @@ async function updateCanonicalTableRow(tableName, rowIndex, values, l2Override, 
     const v = ('__tcFileWrite' in values) ? values.__tcFileWrite : (cached ? (cached[tcIdx] ?? '') : (raw[tcIdx] ?? ''));
     while(raw.length <= tcIdx) raw.push('');
     raw[tcIdx] = v;
+  }
+  // Source Tech (per BD source, Stock-Out deals) — same "write if given, else
+  // preserve" rule.
+  const srcTechIdx = srcTechColumnIndex(tableName);
+  if(srcTechIdx >= 0){
+    const cached = (rawLogRowCache[tableName] || {})[rowIndex];
+    const v = ('__srcTechWrite' in values) ? values.__srcTechWrite : (cached ? (cached[srcTechIdx] ?? '') : (raw[srcTechIdx] ?? ''));
+    while(raw.length <= srcTechIdx) raw.push('');
+    raw[srcTechIdx] = v;
   }
   // Pending Source Vintage/Note — same "write if given, else preserve" rule.
   const pendSrcIdx = pendingSrcColumnIndex(tableName);
@@ -6116,6 +6177,8 @@ async function saveConfirmationToHistory(includeBD, dealId, submittedDateIso){
       row[MC.sourceVintageEnd] = matchingActive ? joinBdSourceField(n,'vend') : '';
       row[MC.sourceMatchNote] = matchingActive ? joinBdSourceField(n,'note') : '';
     }
+    // Per-source Tech (Stock-Out deals) — header-named "Source Tech" column.
+    row.__srcTechWrite = matchingActive ? joinSrcTechList(collectBdSources(n).map(e => e.tech)) : '';
     row[MC.submittedBy] = currentAccount.username;
     row[MC.submittedDate] = nowIso;
     row[MC.generatedHtml] = (n === 1) ? lastHtml : '';
@@ -6148,7 +6211,7 @@ async function saveConfirmationToHistory(includeBD, dealId, submittedDateIso){
     // "cleared once Registry/Tech/Volume is actually fixed" logic in
     // approveBdMatchChange is unaffected by this and still applies.
     if(liveColumnCount > MC.regTechReminderSentDate &&
-       (needsRegistryTechFix(row[MC.registry], row[MC.tech]) || needsVolumeFix(row[MC.volume]))){
+       (needsRegistryTechFix(row[MC.registry], row[MC.tech], row[MC.supplyDemand]) || needsVolumeFix(row[MC.volume]))){
       row[MC.regTechReminderSentDate] = row[MC.deliveryEnd];
     }
     row.__tagBdWrite = tagBdValue; // written by addCanonicalTableRows
@@ -6291,7 +6354,7 @@ async function approveDeal(dealId, file, transferOverrides){
     ? (matching[0].values[0][MC.editChangeSummary] || '') : '';
   for(const r of matching){
     tradeNum++;
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     if(assignedDealId){
       values[MC.dealId] = assignedDealId;
       if(values[MC.generatedHtml]) values[MC.generatedHtml] = patchDealIdInGeneratedHtml(values[MC.generatedHtml], assignedDealId);
@@ -6396,7 +6459,7 @@ async function rejectDeal(dealId, reason){
   }
   const nowIso = new Date().toISOString();
   for(const r of matching){
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     values[MC.status] = STATUS_REJECTED;
     values[MC.rejectedBy] = currentAccount.username;
     values[MC.rejectedDate] = nowIso;
@@ -6461,7 +6524,7 @@ async function revertDeal(dealId, comment){
   if(!revertedStatus) throw new Error('This deal is no longer at a pending stage that can be reverted (current status: ' + (currentStatus || 'Unknown') + '). Please refresh the page.');
   const nowIso = new Date().toISOString();
   for(const r of matching){
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     values[MC.status] = revertedStatus;
     values[MC.rejectedBy] = currentAccount.username;
     values[MC.rejectedDate] = nowIso;
@@ -6535,7 +6598,7 @@ async function requestDealCancellation(dealId, justification){
   if(!canRequestDealCancellation(currentStatus, isOwner)) throw new Error('Only the deal\'s submitter or BD in-charge can reject this deal.');
   const nowIso = new Date().toISOString();
   for(const r of matching){
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     values[MC.status] = stage.pending;
     values[MC.rejectedBy] = currentAccount.username;
     values[MC.rejectedDate] = nowIso;
@@ -6569,7 +6632,7 @@ async function resolveDealCancellation(dealId, confirmCancel, comment){
   const justification = v0[MC.rejectReason] || '';
   const nowIso = new Date().toISOString();
   for(const r of matching){
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     if(confirmCancel){
       values[MC.status] = STATUS_CANCELLED;
       values[MC.rejectedBy] = currentAccount.username;
@@ -6861,6 +6924,10 @@ async function requestBdMatchChange(dealId, edits, matchNote, tagBdValue, orderT
       if(before.vs !== after.vs){ lines.push('Source Vintage Start: ' + (before.vs||'(blank)') + ' \u2192 ' + (after.vs||'(blank)')); rowSrcChanged[i] = true; }
       if(before.ve !== after.ve){ lines.push('Source Vintage End: ' + (before.ve||'(blank)') + ' \u2192 ' + (after.ve||'(blank)')); rowSrcChanged[i] = true; }
       if(before.nt !== after.nt){ lines.push('Source Matching Note: ' + (before.nt||'(blank)') + ' \u2192 ' + (after.nt||'(blank)')); rowSrcChanged[i] = true; }
+      if(edit.stech !== undefined){
+        const bt = normSrcNote(srcTechOfValues(rv)), at = normSrcNote(edit.stech);
+        if(bt !== at){ lines.push('Source Tech: ' + (bt||'(blank)') + ' \u2192 ' + (at||'(blank)')); rowSrcChanged[i] = true; }
+      }
       if(rowSrcChanged[i]) bdMatchingChanged = true;
     }
     if(lines.length){
@@ -6979,7 +7046,7 @@ async function requestBdMatchChange(dealId, edits, matchNote, tagBdValue, orderT
       if(!rowChanged[i]) continue;
       const r = matching[i];
       const edit = edits[i] || {};
-      const values = r.values[0].slice();
+      const values = cloneRowValues(r.values[0]);
       values[MC.pendingMatching] = edit.matching || '';
       values[MC.pendingBuyerSeller] = edit.buyerSeller || '';
       values[MC.pendingWhichDeal] = edit.whichDeal || '';
@@ -6999,7 +7066,7 @@ async function requestBdMatchChange(dealId, edits, matchNote, tagBdValue, orderT
       // staged Buyer/Seller/No of RECs/Which deal in the same source order.
       if(pendSrcColIdx >= 0 && (edit.vstart !== undefined || orderTypeChanged || deliveryRowChanged[i] || deliveryNeedsL1)){
         const staged = {};
-        if(edit.vstart !== undefined){ staged.vstart = edit.vstart || ''; staged.vend = edit.vend || ''; staged.note = edit.note || ''; }
+        if(edit.vstart !== undefined){ staged.vstart = edit.vstart || ''; staged.vend = edit.vend || ''; staged.note = edit.note || ''; if(edit.stech !== undefined) staged.stech = edit.stech || ''; }
         if(orderTypeChanged) staged.orderType = newOrderType;
         if(orderTypeChanged && transferChanged[i]) staged.transfer = newTransfers[i];
         if(deliveryRowChanged[i]){ staged.dstart = String(edit.dlvStart || '').trim(); staged.dend = String(edit.dlvEnd || '').trim(); }
@@ -7058,7 +7125,7 @@ async function requestBdMatchChange(dealId, edits, matchNote, tagBdValue, orderT
     if(!rowChanged[i]) continue;
     const r = matching[i];
     const edit = edits[i] || {};
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     // Same wording/shape as approveBdMatchChange's own per-row changeNote —
     // rowChangeLines[i] is this product's own diff only (no "Product N —"
     // prefix, since the Approved-list entry is already scoped to one row).
@@ -7080,12 +7147,14 @@ async function requestBdMatchChange(dealId, edits, matchNote, tagBdValue, orderT
       values[MC.sourceVintageEnd] = edit.vend || '';
       values[MC.sourceMatchNote] = edit.note || '';
     }
+    // Per-source Tech (Stock-Out deals) — own header-named column, same source order.
+    if(edit.stech !== undefined) values.__srcTechWrite = edit.stech || '';
     // Fixed now (or was never ambiguous) — clear any reminder-sent stamp so
     // a future, unrelated ambiguity on this row starts its own fresh
     // reminder window rather than inheriting an old timestamp. Same guard
     // as approveBdMatchChange.
     if(values.length > MC.regTechReminderSentDate &&
-       !needsRegistryTechFix(values[MC.registry], values[MC.tech]) && !needsVolumeFix(values[MC.volume])){
+       !needsRegistryTechFix(values[MC.registry], values[MC.tech], values[MC.supplyDemand]) && !needsVolumeFix(values[MC.volume])){
       values[MC.regTechReminderSentDate] = '';
     }
     if(tagChanged) applyTagBdWrite(values, tagWrite);
@@ -7176,7 +7245,7 @@ async function approveBdMatchChange(dealId){
   }
   for(const r of matching){
     tradeNum++;
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     // Captured before the pending* fields are cleared below, so the
     // "Approved" list entry created from this row explains exactly what
     // changed — the point of it being an audit log rather than just a
@@ -7221,6 +7290,7 @@ async function approveBdMatchChange(dealId){
       sv('Source Vintage Start', normSrcVintage(values[MC.sourceVintageStart]), normSrcVintage(stagedSrc.vstart));
       sv('Source Vintage End', normSrcVintage(values[MC.sourceVintageEnd]), normSrcVintage(stagedSrc.vend));
       sv('Source Matching Note', normSrcNote(values[MC.sourceMatchNote]), normSrcNote(stagedSrc.note));
+      if(stagedSrc.hasSrcTech) sv('Source Tech', normSrcNote(srcTechOfValues(r.values[0])), normSrcNote(stagedSrc.stech));
     }
     const submitterNote = values[MC.pendingMatchNote] || '';
     const changeNote = 'BD source matching change' + (noteLines.length ? ': ' + noteLines.join(', ') : '') +
@@ -7265,6 +7335,7 @@ async function approveBdMatchChange(dealId){
         values[MC.sourceVintageEnd] = stagedSrc.vend;
         values[MC.sourceMatchNote] = stagedSrc.note;
       }
+      if(stagedSrc.hasSrcTech) values.__srcTechWrite = stagedSrc.stech;
     }
     values.__pendingSrcWrite = '';
     // Fixed now (or was never ambiguous) — clear any reminder-sent stamp
@@ -7274,7 +7345,7 @@ async function approveBdMatchChange(dealId){
     // optional (see MC.regTechReminderSentDate) — on a table that hasn't
     // added it yet, this row's values array simply won't reach that index.
     if(values.length > MC.regTechReminderSentDate &&
-       !needsRegistryTechFix(values[MC.registry], values[MC.tech]) && !needsVolumeFix(values[MC.volume])){
+       !needsRegistryTechFix(values[MC.registry], values[MC.tech], values[MC.supplyDemand]) && !needsVolumeFix(values[MC.volume])){
       values[MC.regTechReminderSentDate] = '';
     }
     values[MC.pendingMatching] = '';
@@ -7349,7 +7420,7 @@ async function rejectBdMatchChange(dealId, reason){
     if(!rejRequestedDate && v[MC.pendingRequestedDate]) rejRequestedDate = v[MC.pendingRequestedDate];
   }
   for(const r of matching){
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     // requestBdMatchChange never touches approvedBy3/approvedDate3 when
     // staging a pending change, so it still reflects whichever state the
     // row was actually in beforehand: blank if this deal was Pending Level
@@ -7416,7 +7487,7 @@ async function approveDeliveryChangeL1(dealId){
     throw new Error('This request was already actioned by someone else a moment ago. Your approval was not applied — please refresh and check the latest status.');
   }
   for(const r of matching){
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     const ps = parsePendingSrc(r.values[0].__pendingSrc);
     if(ps){
       const o = Object.assign({}, ps.raw, { l1By: currentAccount.username || '', l1Date: nowIso });
@@ -7462,7 +7533,7 @@ async function rejectDeliveryChangeL1(dealId, reason){
   const stored = 'Level 1 declined the short-notice delivery date change: ' + trimmed +
     ' — use “Request edit” to choose a Delivery Start Date more than ' + DELIVERY_NOTICE_DAYS + ' days from today, or resubmit a date within ' + DELIVERY_NOTICE_DAYS + ' days with a reason for Level 1.';
   for(const r of matching){
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     // Put the row back exactly where it was: approvedBy3 is untouched while a
     // change is staged, so it's blank for a Pending Level 3 deal and filled
     // for an already-Approved one (same trick as rejectBdMatchChange).
@@ -7562,8 +7633,12 @@ function groupByDealId(rows){
 const historyGroupsCache = {mine:[], queue:[], admin:[]};
 const CONFIRMATION_FILTER_OPTS = {
   mine: {showOwner:false, showActions:false, showRequestEdit:true, showFullEdit:true, showCancelRequest:true},
-  admin: {showOwner:true, showActions:false, restrictOthers:true},
-  queue: {showOwner:true, showActions:true, emptyText:'Nothing pending right now.'}
+  // showRequestEdit/showFullEdit: admins and the deal's own BD/submitter get the
+  // "Request edit" (BD source matching, Registry/Tech, Volume) and "Edit details"
+  // buttons from every list, not just "My saved confirmations". Whether a given
+  // row actually shows them is still decided per row (isOwnerOrAdmin + status).
+  admin: {showOwner:true, showActions:false, showRequestEdit:true, showFullEdit:true, restrictOthers:true},
+  queue: {showOwner:true, showActions:true, showRequestEdit:true, showFullEdit:true, emptyText:'Nothing pending right now.'}
 };
 // Pseudo filter value: matches every Reverted - Level 1/2/3 status at once
 // (used by the "Returned to submitter" tile and its dropdown option).
@@ -8489,11 +8564,11 @@ function renderHistoryTable(el, groups, opts){
       const registryRaw = String(rv[MC.registry]||'').trim();
       const techRaw = String(rv[MC.tech]||'').trim().toUpperCase();
       const registryNeedsConfirmation = registryRaw.indexOf('/') !== -1;
-      const techNeedsConfirmation = techRaw.indexOf('/') !== -1 || techRaw === 'ANY';
+      const techNeedsConfirmation = !isStockOutOrder(rv[MC.supplyDemand]) && (techRaw.indexOf('/') !== -1 || techRaw === 'ANY');
       if(registryNeedsConfirmation || techNeedsConfirmation){
         if(registryNeedsConfirmation) anyRegistryFlag = true;
         if(techNeedsConfirmation) anyTechFlag = true;
-        parts.push(regTechIssueText(rv[MC.registry], rv[MC.tech]));
+        parts.push(regTechIssueText(rv[MC.registry], rv[MC.tech], rv[MC.supplyDemand]));
       }
       if(needsVolumeFix(rv[MC.volume])){
         anyVolumeFlag = true;
@@ -8685,7 +8760,9 @@ function renderHistoryTable(el, groups, opts){
         if(psr && psr.hasSrc){
           [['Source Vintage Start', normSrcVintage(rv[MC.sourceVintageStart]), normSrcVintage(psr.vstart)],
            ['Source Vintage End', normSrcVintage(rv[MC.sourceVintageEnd]), normSrcVintage(psr.vend)],
-           ['Source Matching Note', normSrcNote(rv[MC.sourceMatchNote]), normSrcNote(psr.note)]].forEach(([label, a, b])=>{
+           ['Source Matching Note', normSrcNote(rv[MC.sourceMatchNote]), normSrcNote(psr.note)]]
+          .concat(psr.hasSrcTech ? [['Source Tech', normSrcNote(srcTechOfValues(rv)), normSrcNote(psr.stech)]] : [])
+          .forEach(([label, a, b])=>{
             if(a !== b) lines.push(label+': <s>'+escapeHtml(a||'(blank)')+'</s> → <strong>'+escapeHtml(b||'(blank)')+'</strong>');
           });
         }
@@ -9243,6 +9320,7 @@ function erSourceKeysFor(idx){
 // each pre-filled with its own values, rather than cramming everything into
 // a single block.
 function erInitialSourcesFor(v){
+  const st = splitBdSourceValue(srcTechOfValues(v));
   const bs = splitBdSourceValue(v[MC.buyerSeller]);
   const nr = splitBdSourceValue(v[MC.noOfRecs]);
   const wd = splitBdSourceValue(v[MC.whichDeal]);
@@ -9254,11 +9332,11 @@ function erInitialSourcesFor(v){
   const vs = splitBdSourceValue(v[MC.sourceVintageStart]).map(formatStoredVintage);
   const ve = splitBdSourceValue(v[MC.sourceVintageEnd]).map(formatStoredVintage);
   const nt = splitBdSourceValue(v[MC.sourceMatchNote]);
-  const count = Math.max(bs.length, nr.length, wd.length, dd.length, vs.length, ve.length, nt.length, 1);
+  const count = Math.max(bs.length, nr.length, wd.length, dd.length, vs.length, ve.length, nt.length, st.length, 1);
   const out = [];
   for(let i=0;i<count;i++){
     out.push({ buyerSeller: bs[i]||'', noOfRecs: nr[i]||'', whichDeal: wd[i]||'', deliveryDateM: dd[i]||'',
-      vstart: vs[i]||'', vend: ve[i]||'', note: nt[i]||'' });
+      vstart: vs[i]||'', vend: ve[i]||'', note: nt[i]||'', tech: st[i]||'' });
   }
   return out;
 }
@@ -9281,7 +9359,19 @@ function srcVintageNoteFieldsHtml(idPrefix, key, opts){
   const p = idPrefix + key;
   const yearInput = (id, val) => '<input type="text" id="'+id+'" list="'+id+'-list" value="'+escapeHtml(val||'')+'" placeholder="Year" style="width:76px;"/>'+
     '<datalist id="'+id+'-list">'+YEARS.map(y=>'<option value="'+y+'">').join('')+'</datalist>';
-  return '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'+
+  // Stock-Out deals: which of the deal's techs this source was matched from.
+  const techOpts = opts.techOpts || [];
+  const selTech = String(opts.tech||'').split('/').map(x=>x.trim().toUpperCase()).filter(Boolean);
+  const techHtml = techOpts.length
+    ? '<div id="'+p+'-tech-wrap" data-techopts="'+techOpts.join('/')+'" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;">'+
+        '<label style="margin:0;font-size:12px;min-width:52px;">Tech</label>'+
+        techOpts.map(code =>
+          '<label style="display:flex;align-items:center;gap:5px;font-size:13px;color:var(--text);cursor:pointer;font-weight:400;margin:0;">'+
+            '<input type="checkbox" class="src-tech-cb" data-code="'+code+'" style="width:auto;margin:0;"'+(selTech.indexOf(code)!==-1?' checked':'')+'> '+escapeHtml(TECH_FULLNAMES[code]||code)+
+          '</label>').join('')+
+      '</div>'
+    : '';
+  return techHtml+'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">'+
       '<label style="margin:0;font-size:12px;min-width:52px;">Vintage</label>'+
       vintageMonthSelectHtml(p+'-vstart-m', a.m) + yearInput(p+'-vstart-y', a.y)+
       '<span style="font-size:12px;color:var(--text-secondary);">to</span>'+
@@ -9300,7 +9390,15 @@ function readSrcVintageNote(idPrefix, key){
   let error = '';
   if(!!sm !== !!sy || !!em !== !!ey) error = 'pick both a month and a year for each vintage (or leave both blank)';
   else if((sy && !/^\d{4}$/.test(sy)) || (ey && !/^\d{4}$/.test(ey))) error = 'vintage year must be 4 digits';
-  return { vstart: (sm||sy) ? (sm+' '+sy).trim() : '', vend: (em||ey) ? (em+' '+ey).trim() : '', note: val(p+'-note').replace(/;/g, ',').trim(), error };
+  // Per-source Tech (Stock-Out deals) — blank when the field isn't shown.
+  let tech = '';
+  const techWrap = document.getElementById(p+'-tech-wrap');
+  if(techWrap){
+    const ticked = Array.from(techWrap.querySelectorAll('input.src-tech-cb:checked')).map(cb=>cb.getAttribute('data-code'));
+    tech = TECHS.filter(t=>ticked.indexOf(t)!==-1).join('/');
+    if(!tech && !error) error = 'tick at least one Tech for this source';
+  }
+  return { vstart: (sm||sy) ? (sm+' '+sy).trim() : '', vend: (em||ey) ? (em+' '+ey).trim() : '', note: val(p+'-note').replace(/;/g, ',').trim(), tech, error };
 }
 // Normalised comparison form of a stored per-source vintage/note column, so
 // "45658" (Excel serial) and "Jan 2025" compare equal and blank trailing
@@ -9394,7 +9492,7 @@ document.addEventListener('click', (e)=>{
   const nextS = (existing.length ? Math.max.apply(null, existing) : 1) + 1;
   if(nextS > 8){ return; }
   const isCC = dealLogTableName() === CC_LOG_TABLE_NAME;
-  container.insertAdjacentHTML('beforeend', erSourceBlockHtml(idx, nextS, {isCC:isCC, noOfRecsLabel: isCC ? 'No of VCUs' : 'No of RECs'}));
+  container.insertAdjacentHTML('beforeend', erSourceBlockHtml(idx, nextS, {isCC:isCC, noOfRecsLabel: isCC ? 'No of VCUs' : 'No of RECs', techOpts: (container.getAttribute('data-techopts')||'').split('/').filter(Boolean)}));
   refreshAllDateDisplays(container);
 });
 // "Remove source" - takes just that one source block out again.
@@ -9499,9 +9597,12 @@ document.addEventListener('change', (e)=>{
 // The <select> lists (SINGLE_REGISTRIES/SINGLE_TECHS) deliberately exclude
 // combo/"ANY" options — the whole point of this fix is landing on exactly
 // one Registry and exactly one, specific Tech.
-function editRequestRegistryTechHtml(idx, registry, tech, rowUid, isCC){
+function editRequestRegistryTechHtml(idx, registry, tech, rowUid, isCC, orderType){
   const uidAttr = ' data-uid="'+escapeHtml(rowUid||'')+'"';
-  if(!needsRegistryTechFix(registry, tech)){
+  // Stock-Out deals may keep several techs (see needsRegistryTechFix), so the
+  // Tech picker below only appears when Tech is genuinely still ambiguous.
+  const techAmb = !isStockOutOrder(orderType) && (String(tech||'').indexOf('/') !== -1 || String(tech||'').trim().toUpperCase() === 'ANY');
+  if(!needsRegistryTechFix(registry, tech, orderType)){
     // Registry is now always editable here by the BD/submitter (previously
     // only when it held more than one value). Any change to it is ALWAYS
     // routed to Level 3 for approval — even on an already-Approved deal —
@@ -9536,17 +9637,23 @@ function editRequestRegistryTechHtml(idx, registry, tech, rowUid, isCC){
   const techOptions = '<option value="">— Select single Tech —</option>' +
     SINGLE_TECHS.map(t => '<option value="'+escapeHtml(t)+'"'+(t===preselectTech?' selected':'')+'>'+escapeHtml(TECH_FULLNAMES[t]||t)+'</option>').join('');
   return '<div style="border:1px solid #e2a49a;background:#fdecea;border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;">' +
-      '<p style="margin:0;font-size:12px;color:#8a2d1f;font-weight:600;">Registry/Tech needs confirmation</p>' +
-      '<p style="margin:0;font-size:12px;color:#8a2d1f;">This product\'s Registry and/or Tech is currently saved with more than one value ('+
-        escapeHtml(registryDisplayName(registry))+' / '+escapeHtml(techFullName(tech))+
-        '). Each product should only ever have ONE Registry and ONE Tech — please select a single value for each below and confirm before submitting.</p>' +
+      '<p style="margin:0;font-size:12px;color:#8a2d1f;font-weight:600;">'+(techAmb ? 'Registry/Tech' : 'Registry')+' needs confirmation</p>' +
+      (techAmb
+        ? '<p style="margin:0;font-size:12px;color:#8a2d1f;">This product\'s Registry and/or Tech is currently saved with more than one value ('+
+            escapeHtml(registryDisplayName(registry))+' / '+escapeHtml(techFullName(tech))+
+            '). Each product should only ever have ONE Registry and ONE Tech — please select a single value for each below and confirm before submitting.</p>'
+        : '<p style="margin:0;font-size:12px;color:#8a2d1f;">This product\'s Registry is currently saved with more than one value ('+
+            escapeHtml(registryDisplayName(registry))+
+            '). Each product should only ever have ONE Registry — please select a single one below and confirm before submitting. (Tech can stay as is on a Stock-Out deal.)</p>') +
       '<div><label style="margin:0 0 4px;display:block;font-size:12px;">Registry</label>' +
         '<select class="edit-request-registry edit-request-regtech-fix" data-idx="'+idx+'"'+uidAttr+' data-orig="'+escapeHtml(String(registry||'').trim())+'">'+regOptions+'</select></div>' +
-      '<div><label style="margin:0 0 4px;display:block;font-size:12px;">Tech</label>' +
-        '<select class="edit-request-tech edit-request-regtech-fix" data-idx="'+idx+'"'+uidAttr+'>'+techOptions+'</select></div>' +
+      (techAmb
+        ? '<div><label style="margin:0 0 4px;display:block;font-size:12px;">Tech</label>' +
+            '<select class="edit-request-tech edit-request-regtech-fix" data-idx="'+idx+'"'+uidAttr+'>'+techOptions+'</select></div>'
+        : '<input type="hidden" class="edit-request-tech" data-idx="'+idx+'"'+uidAttr+' value="'+escapeHtml(tech||'')+'"/>') +
       '<label style="display:flex;align-items:flex-start;gap:6px;font-size:12px;color:#8a2d1f;cursor:pointer;">' +
         '<input type="checkbox" class="edit-request-regtech-confirm" data-idx="'+idx+'" style="width:auto;margin:2px 0 0;"> ' +
-        'I confirm the Registry and Tech selected above are correct — each is a single value, not a combination.' +
+        (techAmb ? 'I confirm the Registry and Tech selected above are correct — each is a single value, not a combination.' : 'I confirm the Registry selected above is correct — a single value, not a combination.') +
       '</label>' +
     '</div>';
 }
@@ -9647,7 +9754,7 @@ function openEditRequestModal(dealId){
       '<option value="'+escapeHtml(m)+'"'+(m===matchingVal?' selected':'')+'>'+escapeHtml(MATCHING_DISPLAY_NAMES[m]||m)+'</option>'
     ).join('');
     const label = group.length > 1 ? 'Product ' + (idx+1) : 'Product';
-    const regTechHtml = editRequestRegistryTechHtml(idx, v[MC.registry]||'', v[MC.tech]||'', v[MC.rowUid]||'', isCC);
+    const regTechHtml = editRequestRegistryTechHtml(idx, v[MC.registry]||'', v[MC.tech]||'', v[MC.rowUid]||'', isCC, v[MC.supplyDemand]||'');
     const volumeHtml = editRequestVolumeHtml(idx, v[MC.volume]||'', v[MC.rowUid]||'', isCC);
     // RECs and Carbon Credit: Delivery Start/End Date (3-day rule — see STATUS_PENDING_DELIVERY_1).
     const dStartIso = toDateInputValue(v[MC.deliveryStart]), dEndIso = toDateInputValue(v[MC.deliveryEnd]);
@@ -9671,9 +9778,10 @@ function openEditRequestModal(dealId){
     // stored values apart so a deal submitted with 2+ sources reopens here
     // showing that many source blocks, each pre-filled correctly, instead
     // of one block carrying the whole joined string.
+    const techOpts = srcTechOptionsFor(v[MC.tech], v[MC.supplyDemand], isCC);
     const sourcesHtml = erInitialSourcesFor(v).map((src, i)=> erSourceBlockHtml(idx, i+1, {
       buyerSeller: src.buyerSeller, noOfRecs: src.noOfRecs, whichDeal: src.whichDeal, deliveryDateM: src.deliveryDateM,
-      vstart: src.vstart, vend: src.vend, note: src.note,
+      vstart: src.vstart, vend: src.vend, note: src.note, tech: src.tech, techOpts: techOpts,
       isCC: isCC, noOfRecsLabel: noOfRecsLabel, rowUid: v[MC.rowUid]||''
     })).join('');
     return '<div style="border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;">' +
@@ -9683,7 +9791,7 @@ function openEditRequestModal(dealId){
       '<div><label style="margin:0 0 4px;display:block;font-size:12px;">Matching</label>' +
         '<select class="edit-request-matching" data-idx="'+idx+'"'+uidAttr+'>'+matchOptions+'</select></div>' +
       '<div id="er-'+idx+'-dependent" style="display:flex;flex-direction:column;gap:8px;'+(active?'':'display:none;')+'">' +
-        '<div id="er-'+idx+'-sources-container">'+ sourcesHtml +'</div>' +
+        '<div id="er-'+idx+'-sources-container" data-techopts="'+techOpts.join('/')+'">'+ sourcesHtml +'</div>' +
         '<button type="button" class="secondary er-add-source-btn" data-idx="'+idx+'" style="align-self:flex-start;padding:4px 10px;font-size:12px;">+ Source</button>' +
       '</div>' +
       regTechHtml +
@@ -9830,11 +9938,12 @@ document.getElementById('edit-request-modal-submit').addEventListener('click', a
     // Open Position clears them, same as Buyer/Seller etc. above.
     const srcVN = keys.map(key => readSrcVintageNote('er-', key));
     if(sel.value === 'Open Position'){
-      edits[idx].vstart = ''; edits[idx].vend = ''; edits[idx].note = '';
+      edits[idx].vstart = ''; edits[idx].vend = ''; edits[idx].note = ''; edits[idx].stech = '';
     } else {
       edits[idx].vstart = srcVN.map(s => s.vstart).join('; ');
       edits[idx].vend = srcVN.map(s => s.vend).join('; ');
       edits[idx].note = srcVN.map(s => s.note).join('; ');
+      edits[idx].stech = joinSrcTechList(srcVN.map(s => s.tech));
       const badIdx = srcVN.findIndex(s => s.error);
       if(badIdx >= 0) edits[idx].srcError = (badIdx > 0 ? 'Source ' + (badIdx+1) + ': ' : '') + srcVN[badIdx].error;
     }
@@ -10763,22 +10872,43 @@ const SINGLE_TECHS = TECHS.filter(t => t !== 'ANY');
 // (stored as e.g. "SLR/WND") or is "ANY" (unspecified) — either condition,
 // independently, is reason enough to let the submitter fix that product's
 // Registry/Tech via the "Request edit" flow (see openEditRequestModal).
-function needsRegistryTechFix(registry, tech){
+// Stock-Out (T)/(R) deals are the exception for TECH: they can be matched
+// from several techs at once, so a multi-tech (or "ANY") Tech is accepted as
+// is and never flagged — the BD instead records which tech each BD matching
+// source came from (see "Source Tech" / srcTechOptionsFor). Registry is
+// unaffected and still has to be a single value.
+function isStockOutOrder(orderType){
+  return /^stock-out/i.test(String(orderType||'').trim());
+}
+function needsRegistryTechFix(registry, tech, orderType){
   const reg = String(registry||'').trim();
   const t = String(tech||'').trim().toUpperCase();
-  return reg.indexOf('/') !== -1 || t.indexOf('/') !== -1 || t === 'ANY';
+  const techAmbiguous = !isStockOutOrder(orderType) && (t.indexOf('/') !== -1 || t === 'ANY');
+  return reg.indexOf('/') !== -1 || techAmbiguous;
+}
+// Tech codes a BD can pick from for ONE matching source on a Stock-Out deal:
+// the deal's own techs ("SLR/WND" -> SLR, WND; "ANY" -> every specific tech).
+// Empty (= no per-source Tech field) when the deal isn't Stock-Out, is Carbon
+// Credit, or only has a single tech (nothing to choose between).
+function srcTechOptionsFor(tech, orderType, isCC){
+  if(isCC || !isStockOutOrder(orderType)) return [];
+  const t = String(tech||'').trim().toUpperCase();
+  let codes = t.split('/').map(x=>x.trim()).filter(Boolean);
+  if(!codes.length || codes.indexOf('ANY') !== -1) codes = SINGLE_TECHS.slice();
+  codes = TECHS.filter(c => c !== 'ANY' && c !== 'CC' && codes.indexOf(c) !== -1);
+  return codes.length > 1 ? codes : [];
 }
 // Registry and Tech are independent conditions inside needsRegistryTechFix —
 // a product can fail on just one of them (e.g. Registry still "IREC/TIGR"
 // while Tech is already down to a single "Hydro"). Reporting both values
 // together made it look like Tech was also part of the problem even when it
 // wasn't, so this spells out exactly which field(s) still need fixing.
-function regTechIssueText(registry, tech){
+function regTechIssueText(registry, tech, orderType){
   const reg = String(registry||'').trim();
   const t = String(tech||'').trim().toUpperCase();
   const issues = [];
   if(reg.indexOf('/') !== -1) issues.push('Registry is '+registryDisplayName(registry)+' (needs to select one)');
-  if(t.indexOf('/') !== -1 || t === 'ANY') issues.push('Tech is '+techFullName(tech)+' (needs to select one)');
+  if(!isStockOutOrder(orderType) && (t.indexOf('/') !== -1 || t === 'ANY')) issues.push('Tech is '+techFullName(tech)+' (needs to select one)');
   return issues.join('; ');
 }
 // A product's Volume (RECs) should hold one confirmed number. True if it's
@@ -12069,7 +12199,13 @@ function collectBdSources(n){
       ddate: val('t'+key+'-m-ddate'),
       vstart: (vsm || vsy) ? (vsm+' '+vsy).trim() : '',
       vend: (vem || vey) ? (vem+' '+vey).trim() : '',
-      note: val('t'+key+'-m-note')
+      note: val('t'+key+'-m-note'),
+      tech: (()=>{
+        const w = document.getElementById('t'+key+'-m-tech-wrap');
+        if(!w) return '';
+        const ticked = Array.from(w.querySelectorAll('input.src-tech-cb:checked')).map(cb=>cb.getAttribute('data-code'));
+        return TECHS.filter(t=>ticked.indexOf(t)!==-1).join('/');
+      })()
     };
     entry._blank = !(entry.name.trim() || entry.recs.trim() || entry.deal.trim() || entry.ddate.trim() || entry.vstart.trim() || entry.note.trim());
     return entry;
@@ -12192,8 +12328,42 @@ function bdSourceBlockHtml(n, s){
         '<button type="button" class="secondary remove-source-btn" data-product="'+n+'" data-source="'+s+'" style="padding:2px 8px;font-size:11px;color:#8a2d1f;border-color:#c1493a;">Remove source</button>'+
       '</div>' : '')+
     '<div class="grid">'+ sourceTickboxesHtml + fieldsHtml +'</div>'+
+    // Stock-Out deals only: which of the deal's techs this source was matched
+    // from. Filled/hidden by refreshSrcTechUi (driven by the product's ticked
+    // Tech and the deal's Order Type), so it's empty for everything else.
+    '<div id="t'+key+'-m-tech-wrap" class="bd-src-tech-wrap" data-product="'+n+'" style="display:none;margin-top:8px;"></div>'+
   '</div>';
 }
+// Rebuilds the per-source Tech tick-boxes for product n's matching sources.
+// Shown only on a Stock-Out deal whose Tech holds more than one tech; keeps
+// whatever was already ticked (for options still on offer).
+function refreshSrcTechUi(n){
+  const isCC = currentProductMode === 'carboncredit';
+  const opts = srcTechOptionsFor(val('t'+n+'-tech'), val('h-order'), isCC);
+  document.querySelectorAll('.bd-src-tech-wrap[data-product="'+n+'"]').forEach(wrap=>{
+    if(!opts.length){ wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
+    const prev = Array.from(wrap.querySelectorAll('input.src-tech-cb:checked')).map(cb=>cb.getAttribute('data-code'));
+    wrap.innerHTML = '<label style="margin:0 0 6px;display:block;">Tech <span style="font-weight:400;color:var(--text-secondary);">(matched from this source)</span></label>'+
+      '<div style="display:flex;flex-wrap:wrap;gap:6px 16px;">'+
+      opts.map(code =>
+        '<label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text);cursor:pointer;font-weight:400;margin:0;">'+
+          '<input type="checkbox" class="src-tech-cb" data-code="'+code+'" style="width:auto;margin:0;"'+(prev.indexOf(code)!==-1?' checked':'')+'> '+escapeHtml(TECH_FULLNAMES[code]||code)+
+        '</label>').join('')+'</div>';
+    const dep = document.getElementById('t'+n+'-matching-dependent-fields');
+    wrap.style.display = (dep && dep.style.display === 'none') ? 'none' : 'block';
+  });
+}
+function refreshAllSrcTechUi(){
+  const seen = new Set();
+  document.querySelectorAll('.bd-src-tech-wrap').forEach(w=>seen.add(w.getAttribute('data-product')));
+  seen.forEach(n => refreshSrcTechUi(n));
+}
+// Tech tick-boxes and the Order Type drive which techs a source can pick from.
+document.addEventListener('change', (e)=>{
+  const t = e.target;
+  if(!t || !t.matches) return;
+  if(t.matches('input.tech-checkbox') || t.id === 'h-order') setTimeout(refreshAllSrcTechUi, 0);
+});
 // "+ Source" - appends a new, blank source block for product n after
 // whichever source currently has the highest index (never reusing an
 // index, even if an earlier extra source was removed, so ids stay unique).
@@ -12207,6 +12377,7 @@ document.addEventListener('click', (e)=>{
   const nextS = (existing.length ? Math.max.apply(null, existing) : 1) + 1;
   if(nextS > 8){ return; } // sane cap
   container.insertAdjacentHTML('beforeend', bdSourceBlockHtml(n, nextS));
+  refreshSrcTechUi(n);
   const key = bdSourceKeyStr(n, nextS);
   refreshAllDateDisplays(container);
   updateDeliveryDateVisibility(key);
@@ -12329,6 +12500,7 @@ function handleMatchingChange(n) {
     // visibility in sync rather than defaulting it back to shown.
     updateDeliveryDateVisibility(n);
   }
+  refreshSrcTechUi(n);
 }
 
 // Watch changes on the Matching drop-down menu
@@ -13063,6 +13235,8 @@ function buildPointFormat(){
     addBdField(i, 'vintagestart', 'BD Matching \u2014 Vintage Start', bdSrcsForPreview.map(e=>e.vstart||'-').join('; ') || '-');
     addBdField(i, 'vintageend', 'BD Matching \u2014 Vintage End', bdSrcsForPreview.map(e=>e.vend||'-').join('; ') || '-');
     addBdField(i, 'matchnote', 'BD Matching \u2014 Matching Note', bdSrcsForPreview.map(e=>e.note||'-').join('; ') || '-');
+    // Stock-Out deals with several techs: the tech each source was matched from.
+    if(bdSrcsForPreview.some(e=>e.tech)) addBdField(i, 'srctech', 'BD Matching \u2014 Tech', bdSrcsForPreview.map(e=>e.tech ? e.tech.split('/').map(c=>TECH_FULLNAMES[c]||c).join('/') : '-').join('; '));
   }
   return lines;
 }
@@ -13292,6 +13466,7 @@ function buildRecapLinesFromRows(dealId, sortedGroup){
     addBdField(i, 'vintagestart', 'BD Matching \u2014 Vintage Start', formatStoredVintageMulti(v[MC.sourceVintageStart]) || '-');
     addBdField(i, 'vintageend', 'BD Matching \u2014 Vintage End', formatStoredVintageMulti(v[MC.sourceVintageEnd]) || '-');
     addBdField(i, 'matchnote', 'BD Matching \u2014 Matching Note', (v[MC.sourceMatchNote] || '') || '-');
+    if(srcTechOfValues(v).replace(/[;\s]/g,'')) addBdField(i, 'srctech', 'BD Matching \u2014 Tech', splitBdSourceValue(srcTechOfValues(v)).map(t => t ? t.split('/').map(c=>TECH_FULLNAMES[c.trim().toUpperCase()]||c).join('/') : '-').join('; '));
   });
   return lines;
 }
@@ -13566,7 +13741,7 @@ async function saveRecapEdits(dealId, sortedGroup, containerEl, onSaved){
     // clear it if this edit just fixed the ambiguity (mirrors the
     // clear-on-fix logic in approveBdMatchChange).
     if(values.length > MC.regTechReminderSentDate){
-      values[MC.regTechReminderSentDate] = (needsRegistryTechFix(values[MC.registry], values[MC.tech]) || needsVolumeFix(values[MC.volume]))
+      values[MC.regTechReminderSentDate] = (needsRegistryTechFix(values[MC.registry], values[MC.tech], values[MC.supplyDemand]) || needsVolumeFix(values[MC.volume]))
         ? values[MC.deliveryEnd] : '';
     }
     updatedRows.push({ index: sortedGroup[idx].index, values: [values] });
@@ -13792,6 +13967,7 @@ function buildFullEditChangeSummary(oldGroup, updatedRows, role){
     pdiff('Source Vintage Start', normSrcVintage(ov[MC.sourceVintageStart]), normSrcVintage(nv[MC.sourceVintageStart]));
     pdiff('Source Vintage End', normSrcVintage(ov[MC.sourceVintageEnd]), normSrcVintage(nv[MC.sourceVintageEnd]));
     pdiff('Source Matching Note', normSrcNote(ov[MC.sourceMatchNote]), normSrcNote(nv[MC.sourceMatchNote]));
+    pdiff('Source Tech', normSrcNote(srcTechOfValues(ov)), normSrcNote(srcTechOfValues(nv)));
   });
   return lines.join('\n');
 }
@@ -13897,7 +14073,7 @@ document.addEventListener('click', (e)=>{
   const nextS = (existing.length ? Math.max.apply(null, existing) : 1) + 1;
   if(nextS > 8){ return; }
   const isCC = dealLogTableName() === CC_LOG_TABLE_NAME;
-  container.insertAdjacentHTML('beforeend', feSourceBlockHtml(idx, nextS, {isCC:isCC, noOfRecsLabel: isCC ? 'No of VCUs' : 'No of RECs'}));
+  container.insertAdjacentHTML('beforeend', feSourceBlockHtml(idx, nextS, {isCC:isCC, noOfRecsLabel: isCC ? 'No of VCUs' : 'No of RECs', techOpts: (container.getAttribute('data-techopts')||'').split('/').filter(Boolean)}));
 });
 // "Remove source" — takes just that one source block out again.
 document.addEventListener('click', (e)=>{
@@ -13990,9 +14166,10 @@ function fullEditBdMatchingSectionHtml(idx, v, isCC){
     '<option value="'+escapeHtml(m)+'"'+(m===matchingVal?' selected':'')+'>'+escapeHtml(MATCHING_DISPLAY_NAMES[m]||m)+'</option>'
   ).join('');
   const noOfRecsLabel = isCC ? 'No of VCUs' : 'No of RECs';
+  const techOpts = srcTechOptionsFor(v[MC.tech], v[MC.supplyDemand], isCC);
   const sourcesHtml = erInitialSourcesFor(v).map((src, i)=> feSourceBlockHtml(idx, i+1, {
     buyerSeller: src.buyerSeller, noOfRecs: src.noOfRecs, whichDeal: src.whichDeal,
-    vstart: src.vstart, vend: src.vend, note: src.note,
+    vstart: src.vstart, vend: src.vend, note: src.note, tech: src.tech, techOpts: techOpts,
     isCC: isCC, noOfRecsLabel: noOfRecsLabel, rowUid: v[MC.rowUid]||''
   })).join('');
   return '<p class="sub-title">BD source matching</p>'+
@@ -14001,7 +14178,7 @@ function fullEditBdMatchingSectionHtml(idx, v, isCC){
         '<select class="full-edit-matching" data-idx="'+idx+'">'+matchOptions+'</select></div>'+
     '</div>'+
     '<div id="fe-bd-'+idx+'-dependent" style="display:'+(active?'flex':'none')+';flex-direction:column;gap:8px;">'+
-      '<div id="fe-bd-'+idx+'-sources-container">'+ sourcesHtml +'</div>'+
+      '<div id="fe-bd-'+idx+'-sources-container" data-techopts="'+techOpts.join('/')+'">'+ sourcesHtml +'</div>'+
       '<button type="button" class="secondary fe-bd-add-source-btn" data-idx="'+idx+'" style="align-self:flex-start;margin-top:4px;padding:4px 10px;font-size:12px;">+ Source</button>'+
     '</div>';
 }
@@ -14178,7 +14355,8 @@ function fullEditBdMatchingFieldsChanged(liveGroup, updatedRows){
     }
     if(normSrcVintage(oldValues[MC.sourceVintageStart]) !== normSrcVintage(newValues[MC.sourceVintageStart]) ||
        normSrcVintage(oldValues[MC.sourceVintageEnd]) !== normSrcVintage(newValues[MC.sourceVintageEnd]) ||
-       normSrcNote(oldValues[MC.sourceMatchNote]) !== normSrcNote(newValues[MC.sourceMatchNote])) return true;
+       normSrcNote(oldValues[MC.sourceMatchNote]) !== normSrcNote(newValues[MC.sourceMatchNote]) ||
+       normSrcNote(srcTechOfValues(oldValues)) !== normSrcNote(srcTechOfValues(newValues))) return true;
   }
   return false;
 }
@@ -14365,6 +14543,7 @@ async function saveFullEditAndResubmit(dealId, sortedGroup){
         values[MC.noOfRecs] = '';
         values[MC.whichDeal] = '';
         if(hasSrcCols){ values[MC.sourceVintageStart] = ''; values[MC.sourceVintageEnd] = ''; values[MC.sourceMatchNote] = ''; }
+        values.__srcTechWrite = '';
       } else {
         const bdKeys = feSourceKeysFor(idx);
         values[MC.buyerSeller] = bdKeys.map(key => val('fe-bd-'+key+'-buyerseller')).join('; ');
@@ -14380,6 +14559,7 @@ async function saveFullEditAndResubmit(dealId, sortedGroup){
           values[MC.sourceVintageEnd] = srcVN.map(s => s.vend).join('; ');
           values[MC.sourceMatchNote] = srcVN.map(s => s.note).join('; ');
         }
+        values.__srcTechWrite = joinSrcTechList(srcVN.map(s => s.tech));
       }
 
       // Status/approval-trail handling is decided once, below, after every
@@ -14710,6 +14890,16 @@ function tradeFieldDefs(i){
     const sourceLabel = srcIdx === 0 ? '' : ' (Source '+(srcIdx+1)+')';
     matchDefs.push({ids:['t'+key+'-m-name'], label:'1. Buyer/Seller name'+sourceLabel});
     matchDefs.push({ids:['t'+key+'-m-recs'], label:'2. No of RECs'+sourceLabel});
+    // Stock-Out deals with several techs: each source needs at least one Tech.
+    matchDefs.push({
+      ids:[], markKey:'t'+key+'-m-tech',
+      label:'Tech for this source'+sourceLabel,
+      validate:()=>{
+        const w = document.getElementById('t'+key+'-m-tech-wrap');
+        if(!w || w.style.display === 'none' || !w.querySelector('input.src-tech-cb')) return true;
+        return !!w.querySelector('input.src-tech-cb:checked');
+      }
+    });
     matchDefs.push({
       ids:['t'+key+'-m-deal'],
       label:'3. From which deal (Deal ID required, NA not accepted)'+sourceLabel,
@@ -14752,7 +14942,7 @@ function validateVersion(requireDealId){
     tradeFieldDefs(i).forEach(f=>{
       if(f.ids.some(id=>isEmpty(id)) || (f.validate && !f.validate())){
         missing.push({section:'Product '+i, label:f.label});
-        markMissing(f.ids.join(','));
+        markMissing(f.markKey || f.ids.join(','));
       }
     });
   }
@@ -14787,9 +14977,9 @@ function regTechWarningItems(filled){
     const tech = val('t'+i+'-tech');
     const volume = val('t'+i+'-volume');
     const parts = [];
-    if(needsRegistryTechFix(registry, tech)){
+    if(needsRegistryTechFix(registry, tech, val('h-order'))){
       anyRegTechFlag = true;
-      parts.push(regTechIssueText(registry, tech));
+      parts.push(regTechIssueText(registry, tech, val('h-order')));
     }
     if(needsVolumeFix(volume)){
       anyVolumeFlag = true;
@@ -14807,7 +14997,7 @@ function showRegTechWarning(items){
   const anyRegTechFlag = !!items.anyRegTechFlag, anyVolumeFlag = !!items.anyVolumeFlag;
   const heading = anyRegTechFlag && anyVolumeFlag ? 'Registry/Tech/Volume needs confirmation'
     : anyVolumeFlag ? 'Volume needs confirmation' : 'Registry/Tech needs confirmation';
-  const explain = (anyRegTechFlag ? 'Each product should only ever have one Registry and one Tech (not a combination, and not "Any").' : '') +
+  const explain = (anyRegTechFlag ? (isStockOutOrder(val('h-order')) ? 'Each product should only ever have one Registry (not a combination).' : 'Each product should only ever have one Registry and one Tech (not a combination, and not "Any").') : '') +
     (anyRegTechFlag && anyVolumeFlag ? ' ' : '') +
     (anyVolumeFlag ? 'Each product\'s '+(currentProductMode === 'carboncredit' ? 'Volume (CC)' : 'Volume (RECs)')+' should be a single confirmed number, not a range.' : '');
   box.innerHTML = '<strong>⚠ '+heading+':</strong> '+explain+' Please remember to edit for each below once confirmation done. You could still save this agreement like usual.<ul>'+
@@ -17815,7 +18005,7 @@ async function approveAssetDeal(assetId, file, l3Details){
   let productNum = 0;
   for(const r of matching){
     productNum++;
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     if(assignedAssetId) values[mc.assetId] = assignedAssetId;
     values[mc.status] = nextStatus;
     values[byCol] = currentAccount.username;
@@ -17876,7 +18066,7 @@ async function revertAssetDeal(assetId, comment){
   if(!revertedStatus) throw new Error('This asset agreement is no longer at a pending stage that can be reverted (current status: ' + (currentStatus || 'Unknown') + '). Please refresh the page.');
   const nowIso = new Date().toISOString();
   for(const r of matching){
-    const values = r.values[0].slice();
+    const values = cloneRowValues(r.values[0]);
     values[mc.status] = revertedStatus;
     values[mc.rejectedBy] = currentAccount.username;
     values[mc.rejectedDate] = nowIso;
