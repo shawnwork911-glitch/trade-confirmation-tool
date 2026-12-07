@@ -9362,7 +9362,11 @@ function srcVintageNoteFieldsHtml(idPrefix, key, opts){
   // Stock-Out deals: which of the deal's techs this source was matched from.
   const techOpts = opts.techOpts || [];
   const selTech = String(opts.tech||'').split('/').map(x=>x.trim().toUpperCase()).filter(Boolean);
-  const techHtml = techOpts.length
+  const techHtml = opts.techDynamic
+    // "Edit details": options follow the Tech / Order type typed in the same
+    // modal, so the wrap is always present and filled by refreshFeSrcTechUi.
+    ? '<div id="'+p+'-tech-wrap" class="src-tech-dyn" data-techfield="'+escapeHtml(opts.techField||'')+'" data-sel="'+escapeHtml(opts.tech||'')+'" style="display:none;"></div>'
+    : techOpts.length
     ? '<div id="'+p+'-tech-wrap" data-techopts="'+techOpts.join('/')+'" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;">'+
         '<label style="margin:0;font-size:12px;min-width:52px;">Tech</label>'+
         techOpts.map(code =>
@@ -9393,7 +9397,7 @@ function readSrcVintageNote(idPrefix, key){
   // Per-source Tech (Stock-Out deals) — blank when the field isn't shown.
   let tech = '';
   const techWrap = document.getElementById(p+'-tech-wrap');
-  if(techWrap){
+  if(techWrap && techWrap.querySelector('input.src-tech-cb')){
     const ticked = Array.from(techWrap.querySelectorAll('input.src-tech-cb:checked')).map(cb=>cb.getAttribute('data-code'));
     tech = TECHS.filter(t=>ticked.indexOf(t)!==-1).join('/');
     if(!tech && !error) error = 'tick at least one Tech for this source';
@@ -14073,8 +14077,33 @@ document.addEventListener('click', (e)=>{
   const nextS = (existing.length ? Math.max.apply(null, existing) : 1) + 1;
   if(nextS > 8){ return; }
   const isCC = dealLogTableName() === CC_LOG_TABLE_NAME;
-  container.insertAdjacentHTML('beforeend', feSourceBlockHtml(idx, nextS, {isCC:isCC, noOfRecsLabel: isCC ? 'No of VCUs' : 'No of RECs', techOpts: (container.getAttribute('data-techopts')||'').split('/').filter(Boolean)}));
+  container.insertAdjacentHTML('beforeend', feSourceBlockHtml(idx, nextS, {isCC:isCC, noOfRecsLabel: isCC ? 'No of VCUs' : 'No of RECs', techDynamic: !isCC, techField: 'fe-t'+(parseInt(idx,10)+1)+'-tech'}));
+  refreshFeSrcTechUi();
 });
+// "Edit details" per-source Tech (Stock-Out deals): the tick-boxes follow the
+// Tech and Order type currently in the modal's fields, so a BD who sets a deal
+// to several techs (or changes the order type) sees the choice straight away.
+function refreshFeSrcTechUi(){
+  const isCC = dealLogTableName() === CC_LOG_TABLE_NAME;
+  const order = val('fe-h-order');
+  document.querySelectorAll('.src-tech-dyn').forEach(wrap=>{
+    const opts = srcTechOptionsFor(val(wrap.getAttribute('data-techfield')), order, isCC);
+    if(!opts.length){ wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
+    const prev = wrap.querySelector('input.src-tech-cb')
+      ? Array.from(wrap.querySelectorAll('input.src-tech-cb:checked')).map(cb=>cb.getAttribute('data-code'))
+      : String(wrap.getAttribute('data-sel')||'').split('/').map(x=>x.trim().toUpperCase()).filter(Boolean);
+    wrap.innerHTML = '<label style="margin:0;font-size:12px;min-width:52px;">Tech</label>'+
+      opts.map(code =>
+        '<label style="display:flex;align-items:center;gap:5px;font-size:13px;color:var(--text);cursor:pointer;font-weight:400;margin:0;">'+
+          '<input type="checkbox" class="src-tech-cb" data-code="'+code+'" style="width:auto;margin:0;"'+(prev.indexOf(code)!==-1?' checked':'')+'> '+escapeHtml(TECH_FULLNAMES[code]||code)+
+        '</label>').join('');
+    wrap.style.display = 'flex'; wrap.style.flexWrap = 'wrap'; wrap.style.alignItems = 'center'; wrap.style.gap = '6px 14px';
+  });
+}
+['input','change'].forEach(evt => document.addEventListener(evt, (e)=>{
+  const t = e.target;
+  if(t && t.id && (t.id === 'fe-h-order' || /^fe-t\d+-tech$/.test(t.id))) refreshFeSrcTechUi();
+}));
 // "Remove source" — takes just that one source block out again.
 document.addEventListener('click', (e)=>{
   const btn = e.target.closest('.fe-bd-remove-source-btn');
@@ -14166,10 +14195,11 @@ function fullEditBdMatchingSectionHtml(idx, v, isCC){
     '<option value="'+escapeHtml(m)+'"'+(m===matchingVal?' selected':'')+'>'+escapeHtml(MATCHING_DISPLAY_NAMES[m]||m)+'</option>'
   ).join('');
   const noOfRecsLabel = isCC ? 'No of VCUs' : 'No of RECs';
-  const techOpts = srcTechOptionsFor(v[MC.tech], v[MC.supplyDemand], isCC);
+  const techOpts = [];
+  const techDyn = { techDynamic: !isCC, techField: 'fe-t'+(idx+1)+'-tech' };
   const sourcesHtml = erInitialSourcesFor(v).map((src, i)=> feSourceBlockHtml(idx, i+1, {
     buyerSeller: src.buyerSeller, noOfRecs: src.noOfRecs, whichDeal: src.whichDeal,
-    vstart: src.vstart, vend: src.vend, note: src.note, tech: src.tech, techOpts: techOpts,
+    vstart: src.vstart, vend: src.vend, note: src.note, tech: src.tech, techDynamic: techDyn.techDynamic, techField: techDyn.techField,
     isCC: isCC, noOfRecsLabel: noOfRecsLabel, rowUid: v[MC.rowUid]||''
   })).join('');
   return '<p class="sub-title">BD source matching</p>'+
@@ -14271,6 +14301,7 @@ function openFullEditModal(dealId){
     introEl.innerHTML = 'Admin Level 1 has already signed off on this deal. If you change the <strong>order type, volume, price (or currency) or vintage</strong>, the deal goes back through approval: the Status resets to <strong>Pending Level 1</strong>, any Level 2 sign-off already recorded (and the Level 2 agreement attachment) is cleared, and Admin Level 1 gets a fresh approval email along with your justification below. Any other change (e.g. BD source matching, registry, tech, dates) keeps Level 1\'s sign-off: the deal stays at <strong>Pending Level 2</strong> and Admin Level 2 is notified of the update. The Deal ID does not change either way. This full edit is only available before Level 2 acts. Once Level 2 or Level 3 has approved, use "Request edit" instead.';
   }
   document.getElementById('full-edit-modal-fields').innerHTML = fullEditFormHtml(dealId, group);
+  refreshFeSrcTechUi();
   syncAllTagBdChecklists(document.getElementById('full-edit-modal-fields'));
   // Keep each source's Buyer/Seller field in lockstep with its Own RECs/
   // Proceed Share tickbox right after the form renders, same as the
