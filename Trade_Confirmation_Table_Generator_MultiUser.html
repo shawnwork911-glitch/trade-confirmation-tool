@@ -643,13 +643,15 @@
      up space under the estimated total. */
   .volume-warning-wrap{position:relative;display:inline-block;}
   .volume-warning-icon{color:#c1493a;cursor:help;}
+  /* position:fixed (placed by JS below) so the popup is never clipped by a
+     scrolling table container (overflow:auto) or hidden behind its edges. */
   .volume-warning-tooltip{
-    display:none;position:absolute;left:50%;top:100%;transform:translateX(-50%);
-    margin-top:6px;background:var(--surface-2);border:1px solid #c1493a;border-radius:6px;
-    padding:6px 10px;color:#c1493a;font-size:11px;white-space:nowrap;z-index:20;
-    box-shadow:0 2px 8px rgba(0,0,0,.25);
+    display:none;position:fixed;left:0;top:0;
+    background:var(--surface-2);border:1px solid #c1493a;border-radius:6px;
+    padding:6px 10px;color:#c1493a;font-size:11px;white-space:nowrap;z-index:5000;
+    box-shadow:0 2px 8px rgba(0,0,0,.25);pointer-events:none;
   }
-  .volume-warning-wrap:hover .volume-warning-tooltip{display:block;}
+  .volume-warning-wrap.vw-open .volume-warning-tooltip{display:block;}
   tr.confirmation-row-restricted td{color:var(--text-secondary);}
   .row-lock-note{font-size:11px;color:var(--text-secondary);font-style:italic;}
   #draft-status{font-size:12px;color:var(--text-secondary);margin:0;}
@@ -19974,6 +19976,33 @@ document.getElementById('redemption-refresh-btn').addEventListener('click', ()=>
     });
     return html;
   };
+})();
+</script>
+<script>
+// Positions the ⚠ hover popup (.volume-warning-tooltip) with fixed coordinates
+// so it floats above any scrolling table container instead of being clipped.
+(function(){
+  var openWrap=null;
+  function place(wrap){
+    var tip=wrap.querySelector('.volume-warning-tooltip'); if(!tip) return;
+    var icon=wrap.querySelector('.volume-warning-icon')||wrap;
+    var r=icon.getBoundingClientRect();
+    tip.style.visibility='hidden'; wrap.classList.add('vw-open');
+    var w=tip.offsetWidth,h=tip.offsetHeight,m=8;
+    var left=r.left+r.width/2-w/2;
+    left=Math.max(m,Math.min(left,window.innerWidth-w-m));
+    var top=r.bottom+6;
+    if(top+h>window.innerHeight-m) top=Math.max(m,r.top-h-6);
+    tip.style.left=left+'px'; tip.style.top=top+'px'; tip.style.visibility='visible';
+  }
+  function close(){ if(openWrap){ openWrap.classList.remove('vw-open'); openWrap=null; } }
+  document.addEventListener('mouseover',function(e){
+    var w=e.target.closest&&e.target.closest('.volume-warning-wrap');
+    if(w===openWrap) return;
+    close(); if(w){ openWrap=w; place(w); }
+  });
+  window.addEventListener('scroll',close,true);
+  window.addEventListener('resize',close);
 })();
 </script>
 </body>
