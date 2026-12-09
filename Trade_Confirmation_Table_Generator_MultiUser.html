@@ -6093,6 +6093,9 @@ async function saveConfirmationToHistory(includeBD, dealId, submittedDateIso){
     if((pf.hourly || pf.newDevice) && !flagRemarksOk(val('t'+n+'-remarks'))){
       throw new Error('Product ' + n + ': please write the details in Special remarks (required when ' + dealFlagLabels(pf).join(' / ') + ' is ticked).');
     }
+    if(isDeliveryDateInPast('t'+n+'-dstart') || isDeliveryDateInPast('t'+n+'-dend')){
+      throw new Error('Product ' + n + ': delivery start and end dates cannot be before today.');
+    }
     if(isSpotDeliveryWindow(n) && (!spotDeliveryTicked(n) || !spotDeliveryJustification(n))){
       throw new Error('Product ' + n + ': delivery starts within ' + SPOT_DELIVERY_DAYS + ' days — please tick Spot Delivery and write the justification.');
     }
@@ -11242,7 +11245,23 @@ function spotDeliveryProductHtml(n){
     '<textarea id="t'+n+'-spot-justification" placeholder="Spot Delivery justification (required)"></textarea>' +
   '</div>';
 }
+function todayIsoLocal(){
+  const d = new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+// Delivery start/end cannot be before today (new-deal form only).
+function isDeliveryDateInPast(id){
+  const v = val(id);
+  return !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && v < todayIsoLocal();
+}
+function syncDeliveryMinDates(){
+  const t = todayIsoLocal();
+  document.querySelectorAll('input[type="date"]').forEach(el => {
+    if(/^t\d+-(dstart|dend)$/.test(el.id || '') && el.min !== t) el.min = t;
+  });
+}
 function syncSpotDelivery(){
+  syncDeliveryMinDates();
   document.querySelectorAll('[id$="-spot-wrap"]').forEach(w => {
     const m = /^t(\d+)-spot-wrap$/.exec(w.id);
     if(!m) return;
@@ -14949,6 +14968,11 @@ function tradeFieldDefs(i){
       });
     }
   }
+  ['dstart','dend'].forEach(k => {
+    if(isDeliveryDateInPast('t'+i+'-'+k)){
+      baseDefs.push({ids:['t'+i+'-'+k], label:'Delivery '+(k==='dstart'?'start':'end')+' date cannot be before today', validate:()=> !isDeliveryDateInPast('t'+i+'-'+k)});
+    }
+  });
   // Delivery start within 3 days -> Spot Delivery tickbox + justification are compulsory.
   if(isSpotDeliveryWindow(i)){
     baseDefs.push({ids:['t'+i+'-spot-delivery'], label:'Spot Delivery — tick the box (delivery start is within '+SPOT_DELIVERY_DAYS+' days)', validate:()=> spotDeliveryTicked(i)});
