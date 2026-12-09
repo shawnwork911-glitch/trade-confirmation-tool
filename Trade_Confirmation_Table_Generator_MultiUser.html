@@ -6093,6 +6093,9 @@ async function saveConfirmationToHistory(includeBD, dealId, submittedDateIso){
     if((pf.hourly || pf.newDevice) && !flagRemarksOk(val('t'+n+'-remarks'))){
       throw new Error('Product ' + n + ': please write the details in Special remarks (required when ' + dealFlagLabels(pf).join(' / ') + ' is ticked).');
     }
+    if(isSpotDeliveryWindow(n) && (!spotDeliveryTicked(n) || !spotDeliveryJustification(n))){
+      throw new Error('Product ' + n + ': delivery starts within ' + SPOT_DELIVERY_DAYS + ' days — please tick Spot Delivery and write the justification.');
+    }
   }
   const flagsAgg = { hourly: flagsPerProduct.some(f => f.hourly), newDevice: flagsPerProduct.some(f => f.newDevice) };
   const flagsCheck = await resolveDealFlagsWrite(dealLogTableName(), flagsAgg);
@@ -11217,6 +11220,42 @@ function dealFlagsProductHtml(n){
   return '<div id="t'+n+'-deal-flags-wrap" style="grid-column:1 / -1;"><div class="field-label-row"><label>Product flags (Admin Level 3 and BD in-charge are emailed when ticked)</label></div>' +
     dealFlagsCheckboxesHtml('t'+n+'-') + '</div>';
 }
+/* ---- Spot Delivery: delivery start within 3 days -> tickbox + justification ---- */
+const SPOT_DELIVERY_DAYS = 3;
+function isSpotDeliveryWindow(n){
+  const s = val('t'+n+'-dstart');
+  const p = String(s || '').split('-');
+  if(p.length !== 3) return false;
+  const d = new Date(+p[0], +p[1]-1, +p[2]);
+  if(isNaN(d.getTime())) return false;
+  const today = new Date(); today.setHours(0,0,0,0);
+  return Math.round((d - today) / 86400000) <= SPOT_DELIVERY_DAYS;
+}
+function spotDeliveryTicked(n){ const c = document.getElementById('t'+n+'-spot-delivery'); return !!(c && c.checked); }
+function spotDeliveryJustification(n){ return String(val('t'+n+'-spot-justification') || '').trim(); }
+function spotDeliveryActive(n){ return isSpotDeliveryWindow(n) && spotDeliveryTicked(n) && !!spotDeliveryJustification(n); }
+function spotDeliveryProductHtml(n){
+  return '<div id="t'+n+'-spot-wrap" style="display:none;grid-column:1 / -1;border:1px solid #e8c99a;background:#fdf3e7;border-radius:8px;padding:10px 12px;">' +
+    '<label style="display:inline-flex;align-items:center;gap:6px;margin:0 0 6px;font-size:13px;font-weight:600;text-transform:none;letter-spacing:normal;cursor:pointer;">' +
+      '<input type="checkbox" class="spot-delivery-cb" id="t'+n+'-spot-delivery" style="width:auto;margin:0;"/> <span>&#9201; Spot Delivery</span></label>' +
+    '<div style="font-size:12px;color:var(--text-secondary);margin:0 0 6px;">Delivery start date is within '+SPOT_DELIVERY_DAYS+' days. Tick Spot Delivery and write the justification below (both required).</div>' +
+    '<textarea id="t'+n+'-spot-justification" placeholder="Spot Delivery justification (required)"></textarea>' +
+  '</div>';
+}
+function syncSpotDelivery(){
+  document.querySelectorAll('[id$="-spot-wrap"]').forEach(w => {
+    const m = /^t(\d+)-spot-wrap$/.exec(w.id);
+    if(!m) return;
+    w.style.display = isSpotDeliveryWindow(+m[1]) ? 'block' : 'none';
+  });
+}
+document.addEventListener('change', e => { if(e.target && /-dstart$/.test(e.target.id || '')) syncSpotDelivery(); });
+document.addEventListener('input', e => { if(e.target && /-dstart$/.test(e.target.id || '')) syncSpotDelivery(); });
+document.addEventListener('DOMContentLoaded', () => {
+  const tc = document.getElementById('trades-container');
+  if(tc) new MutationObserver(syncSpotDelivery).observe(tc, {childList:true, subtree:true});
+  syncSpotDelivery();
+});
 function readDealFlagsFromForm(prefix){
   const h = document.getElementById(prefix+'hourly-deal');
   const n = document.getElementById(prefix+'new-device');
@@ -11228,6 +11267,7 @@ function flagRemarksOk(text){
   return !!t && !/^n\/?a$/i.test(t);
 }
 function syncDealFlagNotes(){
+  syncSpotDelivery();
   document.querySelectorAll('.deal-flag-cb').forEach(cb => {
     const note = document.getElementById(cb.getAttribute('data-prefix') + 'flag-note');
     if(!note) return;
@@ -12124,6 +12164,7 @@ function tradeBlockHtml(n){
     lockableField('Transfer account name', textHtml('t'+n+'-transfer','Required — type NA if not yet known'),'t'+n+'-transfer')+
     (currentProductMode === 'carboncredit' ? lockableField('Prepayment', '<textarea id="t'+n+'-prepayment" placeholder="Enter prepayment details"></textarea>', 't'+n+'-prepayment').replace('<div id=','<div style="grid-column:1 / -1;" id=') : '')+
     (currentProductMode === 'carboncredit' ? '' : dealFlagsProductHtml(n))+
+    spotDeliveryProductHtml(n)+
     lockableField('Special remarks', '<textarea id="t'+n+'-remarks" placeholder="N/A">N/A</textarea>', 't'+n+'-remarks')
       .replace('<div id=','<div style="grid-column:1 / -1;" id=')+
     '</div>'+
@@ -12849,8 +12890,9 @@ function val(id){ const el=document.getElementById(id); return el ? el.value : '
 // anything when they've genuinely got nothing to add.
 function remarksVal(i){
   const v = val('t'+i+'-remarks').trim();
-  if(!v || v.toUpperCase() === 'NA') return 'N/A';
-  return v;
+  const base = (!v || v.toUpperCase() === 'NA') ? 'N/A' : v;
+  if(spotDeliveryActive(i)) return 'Spot Delivery: ' + spotDeliveryJustification(i) + (base === 'N/A' ? '' : ' | ' + base);
+  return base;
 }
 
 // The Ops version table shows a Deal ID that encodes how many trades are in
@@ -14906,6 +14948,11 @@ function tradeFieldDefs(i){
         validate:()=> flagRemarksOk(val('t'+i+'-remarks'))
       });
     }
+  }
+  // Delivery start within 3 days -> Spot Delivery tickbox + justification are compulsory.
+  if(isSpotDeliveryWindow(i)){
+    baseDefs.push({ids:['t'+i+'-spot-delivery'], label:'Spot Delivery — tick the box (delivery start is within '+SPOT_DELIVERY_DAYS+' days)', validate:()=> spotDeliveryTicked(i)});
+    baseDefs.push({ids:['t'+i+'-spot-justification'], label:'Spot Delivery justification', validate:()=> !!spotDeliveryJustification(i)});
   }
   const matchingValue = val('t'+i+'-m-matching');
   if (matchingValue === 'Open Position') {
