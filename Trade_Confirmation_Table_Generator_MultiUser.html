@@ -6096,6 +6096,9 @@ async function saveConfirmationToHistory(includeBD, dealId, submittedDateIso){
     if(isDeliveryDateInPast('t'+n+'-dstart') || isDeliveryDateInPast('t'+n+'-dend')){
       throw new Error('Product ' + n + ': delivery start and end dates cannot be before today.');
     }
+    if(isDeliveryEndBeforeStart(n)){
+      throw new Error('Product ' + n + ': delivery end date cannot be before the delivery start date.');
+    }
     if(isSpotDeliveryWindow(n) && (!spotDeliveryTicked(n) || !spotDeliveryJustification(n))){
       throw new Error('Product ' + n + ': delivery starts within ' + SPOT_DELIVERY_DAYS + ' days — please tick Spot Delivery and write the justification.');
     }
@@ -11254,10 +11257,18 @@ function isDeliveryDateInPast(id){
   const v = val(id);
   return !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && v < todayIsoLocal();
 }
+function isDeliveryEndBeforeStart(n){
+  const a = val('t'+n+'-dstart'), b = val('t'+n+'-dend');
+  return !!a && !!b && b < a;
+}
 function syncDeliveryMinDates(){
   const t = todayIsoLocal();
   document.querySelectorAll('input[type="date"]').forEach(el => {
-    if(/^t\d+-(dstart|dend)$/.test(el.id || '') && el.min !== t) el.min = t;
+    const m = /^t(\d+)-(dstart|dend)$/.exec(el.id || '');
+    if(!m) return;
+    let min = t;
+    if(m[2] === 'dend'){ const st = val('t'+m[1]+'-dstart'); if(st && st > t) min = st; }
+    if(el.min !== min) el.min = min;
   });
 }
 function syncSpotDelivery(){
@@ -14973,6 +14984,9 @@ function tradeFieldDefs(i){
       baseDefs.push({ids:['t'+i+'-'+k], label:'Delivery '+(k==='dstart'?'start':'end')+' date cannot be before today', validate:()=> !isDeliveryDateInPast('t'+i+'-'+k)});
     }
   });
+  if(isDeliveryEndBeforeStart(i)){
+    baseDefs.push({ids:['t'+i+'-dend'], label:'Delivery end date cannot be before the delivery start date', validate:()=> !isDeliveryEndBeforeStart(i)});
+  }
   // Delivery start within 3 days -> Spot Delivery tickbox + justification are compulsory.
   if(isSpotDeliveryWindow(i)){
     baseDefs.push({ids:['t'+i+'-spot-delivery'], label:'Spot Delivery — tick the box (delivery start is within '+SPOT_DELIVERY_DAYS+' days)', validate:()=> spotDeliveryTicked(i)});
