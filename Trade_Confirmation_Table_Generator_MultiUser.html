@@ -7648,7 +7648,7 @@ function statusMatchesFilter(status, filter){
   if(filter === STATUS_FILTER_RETURNED) return !!REVERT_STATUS_INFO[status];
   return status === filter;
 }
-const ALL_CONFIRMATION_STATUSES = [STATUS_PENDING_1, STATUS_REVERTED_1, STATUS_PENDING_2, STATUS_REVERTED_2, STATUS_PENDING_3, STATUS_REVERTED_3, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CHANGE_3, STATUS_PENDING_CANCEL_1, STATUS_PENDING_CANCEL_2, STATUS_APPROVED, STATUS_REJECTED, STATUS_CANCELLED];
+const ALL_CONFIRMATION_STATUSES = [STATUS_PENDING_1, STATUS_REVERTED_1, STATUS_PENDING_2, STATUS_REVERTED_2, STATUS_PENDING_3, STATUS_REVERTED_3, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CHANGE_3, STATUS_PENDING_CANCEL_1, STATUS_PENDING_CANCEL_2, STATUS_APPROVED, STATUS_REJECTED];
 function confirmationGroupType(g){
   return (g && g.sourceTable === CC_LOG_TABLE_NAME) ? 'carboncredit' : 'recs';
 }
@@ -15849,27 +15849,13 @@ async function onNotifPanelClick(e){
 
   const DEVICE_STATUS_OPTIONS = ["New","Renew","Transfer"];
   const ASSET_REGISTRY_OPTIONS = ["I-REC (MY)","I-REC (SG)","TIGR to IREC(MY)","TIGR to IREC(SG)"];
-  // Min Commitment Volume — optional. Tick box on top; ticked pops out the
-  // text box, unticked keeps it hidden/cleared and the value is "-".
-  // Reuses the .asset-fee-toggle change listener (show/hide + clear).
+  // Min Commitment Volume — compulsory text box, filled in by BD.
+  // Enter "-" if there is no minimum.
   function minCommitmentFieldHtml(){
-    const amtId = 'asset-h-min-commitment-volume', toggleId = amtId+'-toggle';
-    return '<div id="'+amtId+','+toggleId+'-wrap">'+
-      '<div class="field-label-row">'+
-        '<label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">'+
-          '<input type="checkbox" id="'+toggleId+'" class="asset-fee-toggle" data-amt-id="'+amtId+'" style="width:auto;margin:0;"/>Min Commitment Volume'+
-        '</label>'+
-        '<button type="button" class="field-lock" data-field="'+amtId+','+toggleId+'" title="Lock this field">🔓</button>'+
-      '</div>'+
-      '<input type="text" id="'+amtId+'" placeholder="e.g. 1,000 RECs" disabled style="width:100%;display:none;"/>'+
-    '</div>';
-  }
-  function minCommitmentOn(){
-    const t = document.getElementById('asset-h-min-commitment-volume-toggle');
-    return !!(t && t.checked);
+    return lockableField('Min Commitment Volume', textInput('asset-h-min-commitment-volume','e.g. 1,000 RECs, or - if none'), 'asset-h-min-commitment-volume');
   }
   function minCommitmentValue(){
-    return minCommitmentOn() ? val('asset-h-min-commitment-volume') : '-';
+    return (val('asset-h-min-commitment-volume') || '').trim();
   }
   const ASSET_DEVICE_COUNTRY_OPTIONS = ["MY","SG","VN","ID"];
   const ASSET_FUEL_OPTIONS = ["SLR","SHY","LHY","BGS"];
@@ -16498,10 +16484,10 @@ async function onNotifPanelClick(e){
     agreementFields.forEach(([id,label])=>{
       if(!val(id)){ missing.push({section:'Agreement', label}); markMissing(id); }
     });
-    // Min Commitment Volume is optional — only required once ticked.
-    if(minCommitmentOn() && !val('asset-h-min-commitment-volume')){
-      missing.push({section:'Agreement', label:'Min Commitment Volume'});
-      markMissing('asset-h-min-commitment-volume,asset-h-min-commitment-volume-toggle');
+    // Min Commitment Volume is compulsory (BD enters "-" if there is none).
+    if(!(val('asset-h-min-commitment-volume') || '').trim()){
+      missing.push({section:'Agreement', label:'Min Commitment Volume (enter "-" if none)'});
+      markMissing('asset-h-min-commitment-volume');
     }
     const companyFields = [
       ['asset-h-bd','BD in-charge'],
@@ -17154,18 +17140,6 @@ function applyAssetDraftData(data){
       regEl.value = legacy;
     }
   }
-  // Min Commitment Volume became an optional tick box. Older drafts/records
-  // with no tick state: tick it when a real value was saved ("-" = none).
-  {
-    const av = data.allValues || {};
-    const mcvT = document.getElementById('asset-h-min-commitment-volume-toggle');
-    const mcvEl = document.getElementById('asset-h-min-commitment-volume');
-    const mcv = String(av['asset-h-min-commitment-volume'] || '').trim();
-    if(mcvT && mcvEl){
-      if(!('asset-h-min-commitment-volume-toggle' in av)) mcvT.checked = !!mcv && mcv !== '-';
-      if(mcv === '-') mcvEl.value = '';
-    }
-  }
   if(window.assetSyncBrokerUi){
     // syncAssetBrokerUi clears hidden fields, so re-apply the saved broker
     // values after showing the right parts.
@@ -17545,11 +17519,7 @@ async function buildAssetRowsFromForm(assetId, nowIso){
     row[mc.residential] = v('asset-h-residential') === 'Y' ? 'Y' : 'N';
     row[mc.deviceCountry] = v('asset-h-device-country');
     row[mc.fuel] = v('asset-h-fuel');
-    {
-      // Unticked Min Commitment Volume is saved as "-".
-      const mcvToggle = document.getElementById('asset-h-min-commitment-volume-toggle');
-      row[mc.minCommitmentVolume] = (mcvToggle && mcvToggle.checked) ? v('asset-h-min-commitment-volume') : '-';
-    }
+    row[mc.minCommitmentVolume] = v('asset-h-min-commitment-volume');
     row[mc.deviceOwnerName] = v('asset-p'+i+'-owner');
     row[mc.recIssuanceStart] = v('asset-p'+i+'-rec-start');
     row[mc.cod] = v('asset-p'+i+'-cod');
