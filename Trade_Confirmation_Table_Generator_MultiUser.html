@@ -12446,6 +12446,11 @@ function bdSourceKeysFor(n){
 // an empty "+ Source" block a submitter added and then abandoned doesn't
 // leave a stray "; " in the saved columns.
 function collectBdSources(n){
+  // Open Position = nothing matched, so every source field reads as blank
+  // (preview, saved recap and saved columns all come through here).
+  if(val('t'+n+'-m-matching') === 'Open Position'){
+    return [{ key: bdSourceKeysFor(n)[0], name:'', recs:'', deal:'', ddate:'', vstart:'', vend:'', note:'', tech:'', _blank:true }];
+  }
   const keys = bdSourceKeysFor(n);
   return keys.map((key, idx)=>{
     // Vintage start/end are collected as a single "MMM YYYY" string per
@@ -12743,9 +12748,12 @@ function handleMatchingChange(n) {
     dependentContainer.style.display = 'none';
     
     // Clear standard input elements inside matching dependent area
-    dependentContainer.querySelectorAll('input[type="text"], input[type="date"]').forEach(el => {
+    dependentContainer.querySelectorAll('input[type="text"], input[type="date"], textarea').forEach(el => {
       el.value = '';
     });
+    // Vintage month dropdowns go back to their starting values.
+    dependentContainer.querySelectorAll('select[id$="-m-vstart-month"]').forEach(el => { el.value = 'Jan'; });
+    dependentContainer.querySelectorAll('select[id$="-m-vend-month"]').forEach(el => { el.value = 'Dec'; });
     refreshAllDateDisplays(dependentContainer);
     // Uncheck checkboxes
     dependentContainer.querySelectorAll('input[type="checkbox"]').forEach(cb => {
@@ -13726,19 +13734,21 @@ function buildRecapLinesFromRows(dealId, sortedGroup){
     addField(isCC ? 'Special Remarks' : 'Special Remark', v[MC.specialReq] || 'N/A');
     addField(transferAccountLabel(role), transferAccountValue(head[MC.supplyDemand], v[MC.tigrsIrecName]));
     addBdField(i, 'status', 'BD Matching \u2014 Status', matchingDisplayLabel(v[MC.matching]));
-    addBdField(i, 'buyerseller', 'BD Matching \u2014 Buyer/Seller', v[MC.buyerSeller] || '-');
-    addBdField(i, 'norecs', isCC ? 'BD Matching \u2014 No of VCUs' : 'BD Matching \u2014 No of RECs', v[MC.noOfRecs] || '-');
-    addBdField(i, 'whichdeal', 'BD Matching \u2014 Which deal', dealLabelForStoredValueMulti(v[MC.whichDeal]) || '-');
+    const isOpen = (v[MC.matching] || 'Open Position') === 'Open Position';
+    const bd = x => isOpen ? '-' : (x || '-');
+    addBdField(i, 'buyerseller', 'BD Matching \u2014 Buyer/Seller', bd(v[MC.buyerSeller]));
+    addBdField(i, 'norecs', isCC ? 'BD Matching \u2014 No of VCUs' : 'BD Matching \u2014 No of RECs', bd(v[MC.noOfRecs]));
+    addBdField(i, 'whichdeal', 'BD Matching \u2014 Which deal', bd(dealLabelForStoredValueMulti(v[MC.whichDeal])));
     // Delivery date is gone entirely now — no product mode's BD source
     // matching captures one at all any more (see bdSourceBlockHtml).
     // Per-source Vintage start/end and Matching note — both RECs and Carbon
     // Credit now, and only present on rows saved after these optional
     // columns existed (see the sourceVintageStart/sourceVintageEnd/
     // sourceMatchNote comment on MC/CC).
-    addBdField(i, 'vintagestart', 'BD Matching \u2014 Vintage Start', formatStoredVintageMulti(v[MC.sourceVintageStart]) || '-');
-    addBdField(i, 'vintageend', 'BD Matching \u2014 Vintage End', formatStoredVintageMulti(v[MC.sourceVintageEnd]) || '-');
-    addBdField(i, 'matchnote', 'BD Matching \u2014 Matching Note', (v[MC.sourceMatchNote] || '') || '-');
-    if(srcTechOfValues(v).replace(/[;\s]/g,'')) addBdField(i, 'srctech', 'BD Matching \u2014 Tech', splitBdSourceValue(srcTechOfValues(v)).map(t => t ? t.split('/').map(c=>TECH_FULLNAMES[c.trim().toUpperCase()]||c).join('/') : '-').join('; '));
+    addBdField(i, 'vintagestart', 'BD Matching \u2014 Vintage Start', bd(formatStoredVintageMulti(v[MC.sourceVintageStart])));
+    addBdField(i, 'vintageend', 'BD Matching \u2014 Vintage End', bd(formatStoredVintageMulti(v[MC.sourceVintageEnd])));
+    addBdField(i, 'matchnote', 'BD Matching \u2014 Matching Note', bd(v[MC.sourceMatchNote]));
+    if(!isOpen && srcTechOfValues(v).replace(/[;\s]/g,'')) addBdField(i, 'srctech', 'BD Matching \u2014 Tech', splitBdSourceValue(srcTechOfValues(v)).map(t => t ? t.split('/').map(c=>TECH_FULLNAMES[c.trim().toUpperCase()]||c).join('/') : '-').join('; '));
   });
   return lines;
 }
