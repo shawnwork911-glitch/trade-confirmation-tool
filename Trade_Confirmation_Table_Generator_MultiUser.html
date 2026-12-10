@@ -2918,6 +2918,25 @@ async function sendMailGraph(toEmails, subject, htmlBody){
 // requestBdMatchChange) and when a submitter's post-Level-1 "Edit & resend"
 // sends a deal back through the whole chain (see
 // saveFullEditAndResubmit/approveDeal).
+// "Spot Delivery: <justification>" is saved at the front of a product's Special
+// remarks — pull it out so approvers see it in the approval email itself.
+// Best effort: if the deal can't be read, the email goes out without it.
+async function spotDeliveryEmailBlock(dealId){
+  try{
+    const rows = (await getCanonicalTableRows(dealLogTableName()))
+      .filter(r => String(r.values[0][MC.dealId] || '').trim() === String(dealId || '').trim())
+      .sort((a,b) => a.index - b.index);
+    const lines = [];
+    rows.forEach((r, i) => {
+      const m = /^Spot Delivery: (.*?)(?: \| |$)/.exec(String(r.values[0][MC.specialReq] || ''));
+      if(m && m[1]) lines.push((rows.length > 1 ? 'Product ' + (i+1) + ': ' : '') + escapeHtml(m[1]));
+    });
+    return lines.length ? '<p><strong>&#9201; Spot Delivery justification:</strong><br>' + lines.join('<br>') + '</p>' : '';
+  }catch(err){
+    console.warn('Could not read the Spot Delivery justification for the approval email', err);
+    return '';
+  }
+}
 async function notifyNextApprover(status, dealId, description, changeSummary){
   const role = APPROVER_ROLE_FOR_STATUS[status];
   if(!role) return; // e.g. Approved — no next approver to notify
@@ -2936,6 +2955,7 @@ async function notifyNextApprover(status, dealId, description, changeSummary){
     : '';
   const html = '<p>' + label + ' is waiting on your ' + escapeHtml(levelLabel) + ' approval.</p>' +
     descBlock +
+    await spotDeliveryEmailBlock(dealId) +
     changeBlock +
     '<p><a href="' + link + '">Open it in the Trade Confirmation app</a></p>';
   if(status !== STATUS_PENDING_CHANGE_3){
