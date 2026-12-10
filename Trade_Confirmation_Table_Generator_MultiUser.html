@@ -666,8 +666,8 @@
   .delivery-urgency.green{color:#1f7a4d;}
   #urgent-deliveries-card,#overdue-deliveries-card{border:1px solid #d9534f;border-left:5px solid #d9534f;}
   #urgent-deliveries-card .card-title,#overdue-deliveries-card .card-title{color:#a32018;}
-  #urgent-deliveries-list table,#overdue-deliveries-list table,#hourly-deals-list table,#newdevice-deals-list table{width:100%;border-collapse:collapse;}
-  #urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th{font-size:12px;color:var(--text-secondary);border-bottom:1px solid var(--border);}
+  #urgent-deliveries-list table,#overdue-deliveries-list table,#hourly-deals-list table,#newdevice-deals-list table,#redinfo-deals-list table{width:100%;border-collapse:collapse;}
+  #urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th,#redinfo-deals-list th{font-size:12px;color:var(--text-secondary);border-bottom:1px solid var(--border);}
   #hourly-deals-card{border:1px solid #d98a1f;border-left:5px solid #d98a1f;}
   #hourly-deals-card .card-title{color:#a8650b;}
   #newdevice-deals-card{border:1px solid #2f7bbf;border-left:5px solid #2f7bbf;}
@@ -842,7 +842,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 th.desk-sortable{cursor:pointer;user-select:none;white-space:nowrap;}
 th.desk-sortable:hover{color:var(--text);}
 th.desk-sortable.sorted::after{content:" " attr(data-dir);color:var(--accent);}
-#history-list th,#admin-history-list th,#approval-queue-list th,#urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th{
+#history-list th,#admin-history-list th,#approval-queue-list th,#urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th,#redinfo-deals-list th{
   position:sticky;top:var(--topbar-h);z-index:2;background:var(--surface-2);
 }
 .desk-pager{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--text-secondary);flex-wrap:wrap;}
@@ -851,10 +851,10 @@ th.desk-sortable.sorted::after{content:" " attr(data-dir);color:var(--accent);}
 .desk-pager select{width:auto;padding:3px 6px;font-size:12px;display:inline-block;}
 .desk-pager label{display:flex;align-items:center;gap:6px;margin:0;}
 @media (max-width:900px){
-  #history-list,#admin-history-list,#approval-queue-list,#urgent-deliveries-list,#overdue-deliveries-list,#hourly-deals-list,#newdevice-deals-list{overflow-x:auto;}
+  #history-list,#admin-history-list,#approval-queue-list,#urgent-deliveries-list,#overdue-deliveries-list,#hourly-deals-list,#newdevice-deals-list,#redinfo-deals-list{overflow-x:auto;}
   .desk-pin{position:sticky;left:0;background:var(--surface);z-index:1;}
-  #history-list th,#admin-history-list th,#approval-queue-list th,#urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th{position:static;top:auto;}
-  #history-list th.desk-pin,#admin-history-list th.desk-pin,#approval-queue-list th.desk-pin,#urgent-deliveries-list th.desk-pin,#overdue-deliveries-list th.desk-pin,#hourly-deals-list th.desk-pin,#newdevice-deals-list th.desk-pin{position:sticky;left:0;background:var(--surface-2);z-index:3;}
+  #history-list th,#admin-history-list th,#approval-queue-list th,#urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th,#redinfo-deals-list th{position:static;top:auto;}
+  #history-list th.desk-pin,#admin-history-list th.desk-pin,#approval-queue-list th.desk-pin,#urgent-deliveries-list th.desk-pin,#overdue-deliveries-list th.desk-pin,#hourly-deals-list th.desk-pin,#newdevice-deals-list th.desk-pin,#redinfo-deals-list th.desk-pin{position:sticky;left:0;background:var(--surface-2);z-index:3;}
 }
 
 /* ---- Stage 3: submitter form (desk) ---- */
@@ -950,25 +950,25 @@ html[data-theme="dark"] #desk-actionbar{box-shadow:0 -6px 22px rgba(0,0,0,.45);}
 }
 
 /* ---- Fix: every confirmations list gets the same compact table + never overflows its card ---- */
-#approval-queue-list,#urgent-deliveries-list,#overdue-deliveries-list,#hourly-deals-list,#newdevice-deals-list,#history-list,#admin-history-list{overflow-x:auto;max-width:100%;}
-#approval-queue-list table,#urgent-deliveries-list table,#overdue-deliveries-list table,#hourly-deals-list table,#newdevice-deals-list table{width:100%;border-collapse:collapse;font-size:13px;}
-#approval-queue-list th,#urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th{
+#approval-queue-list,#urgent-deliveries-list,#overdue-deliveries-list,#hourly-deals-list,#newdevice-deals-list,#redinfo-deals-list,#history-list,#admin-history-list{overflow-x:auto;max-width:100%;}
+#approval-queue-list table,#urgent-deliveries-list table,#overdue-deliveries-list table,#hourly-deals-list table,#newdevice-deals-list table,#redinfo-deals-list table{width:100%;border-collapse:collapse;font-size:13px;}
+#approval-queue-list th,#urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th,#redinfo-deals-list th{
   font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-secondary);
   text-align:left;padding:8px 6px;border-bottom:1px solid var(--border);white-space:nowrap;
 }
-#approval-queue-list td,#urgent-deliveries-list td,#overdue-deliveries-list td,#hourly-deals-list td,#newdevice-deals-list td{padding:6px;vertical-align:middle;}
-#approval-queue-list tbody tr:hover,#urgent-deliveries-list tbody tr:hover,#overdue-deliveries-list tbody tr:hover,#hourly-deals-list tbody tr:hover,#newdevice-deals-list tbody tr:hover{background:var(--glow);}
-#history-list td button,#admin-history-list td button,#approval-queue-list td button,#urgent-deliveries-list td button,#overdue-deliveries-list td button,#hourly-deals-list td button,#newdevice-deals-list td button{padding:4px 10px;font-size:12px;}
+#approval-queue-list td,#urgent-deliveries-list td,#overdue-deliveries-list td,#hourly-deals-list td,#newdevice-deals-list td,#redinfo-deals-list td{padding:6px;vertical-align:middle;}
+#approval-queue-list tbody tr:hover,#urgent-deliveries-list tbody tr:hover,#overdue-deliveries-list tbody tr:hover,#hourly-deals-list tbody tr:hover,#newdevice-deals-list tbody tr:hover,#redinfo-deals-list tbody tr:hover{background:var(--glow);}
+#history-list td button,#admin-history-list td button,#approval-queue-list td button,#urgent-deliveries-list td button,#overdue-deliveries-list td button,#hourly-deals-list td button,#newdevice-deals-list td button,#redinfo-deals-list td button{padding:4px 10px;font-size:12px;}
 /* sticky headers need the page as scroll parent, which overflow-x:auto removes — keep them static */
-#history-list th,#admin-history-list th,#approval-queue-list th,#urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th{position:static;top:auto;}
-#history-list .desk-pin,#admin-history-list .desk-pin,#approval-queue-list .desk-pin,#urgent-deliveries-list .desk-pin,#overdue-deliveries-list .desk-pin,#hourly-deals-list .desk-pin,#newdevice-deals-list .desk-pin{position:sticky;left:0;background:var(--surface);z-index:1;}
-#history-list th.desk-pin,#admin-history-list th.desk-pin,#approval-queue-list th.desk-pin,#urgent-deliveries-list th.desk-pin,#overdue-deliveries-list th.desk-pin,#hourly-deals-list th.desk-pin,#newdevice-deals-list th.desk-pin{background:var(--surface-2);z-index:3;}
-#history-list td:last-child,#admin-history-list td:last-child,#approval-queue-list td:last-child,#urgent-deliveries-list td:last-child,#overdue-deliveries-list td:last-child,#hourly-deals-list td:last-child,#newdevice-deals-list td:last-child{white-space:normal !important;min-width:120px;}
-#history-list td:last-child button,#admin-history-list td:last-child button,#approval-queue-list td:last-child button,#urgent-deliveries-list td:last-child button,#overdue-deliveries-list td:last-child button,#hourly-deals-list td:last-child button,#newdevice-deals-list td:last-child button{margin:2px 0;}
+#history-list th,#admin-history-list th,#approval-queue-list th,#urgent-deliveries-list th,#overdue-deliveries-list th,#hourly-deals-list th,#newdevice-deals-list th,#redinfo-deals-list th{position:static;top:auto;}
+#history-list .desk-pin,#admin-history-list .desk-pin,#approval-queue-list .desk-pin,#urgent-deliveries-list .desk-pin,#overdue-deliveries-list .desk-pin,#hourly-deals-list .desk-pin,#newdevice-deals-list .desk-pin,#redinfo-deals-list .desk-pin{position:sticky;left:0;background:var(--surface);z-index:1;}
+#history-list th.desk-pin,#admin-history-list th.desk-pin,#approval-queue-list th.desk-pin,#urgent-deliveries-list th.desk-pin,#overdue-deliveries-list th.desk-pin,#hourly-deals-list th.desk-pin,#newdevice-deals-list th.desk-pin,#redinfo-deals-list th.desk-pin{background:var(--surface-2);z-index:3;}
+#history-list td:last-child,#admin-history-list td:last-child,#approval-queue-list td:last-child,#urgent-deliveries-list td:last-child,#overdue-deliveries-list td:last-child,#hourly-deals-list td:last-child,#newdevice-deals-list td:last-child,#redinfo-deals-list td:last-child{white-space:normal !important;min-width:120px;}
+#history-list td:last-child button,#admin-history-list td:last-child button,#approval-queue-list td:last-child button,#urgent-deliveries-list td:last-child button,#overdue-deliveries-list td:last-child button,#hourly-deals-list td:last-child button,#newdevice-deals-list td:last-child button,#redinfo-deals-list td:last-child button{margin:2px 0;}
 td.desk-pin{white-space:nowrap;}
-#history-list td:last-child,#admin-history-list td:last-child,#approval-queue-list td:last-child,#urgent-deliveries-list td:last-child,#overdue-deliveries-list td:last-child,#hourly-deals-list td:last-child,#newdevice-deals-list td:last-child{padding-right:14px;}
-#history-list td:last-child button,#admin-history-list td:last-child button,#approval-queue-list td:last-child button,#urgent-deliveries-list td:last-child button,#overdue-deliveries-list td:last-child button,#hourly-deals-list td:last-child button,#newdevice-deals-list td:last-child button{white-space:nowrap;}
-#history-list td[colspan],#admin-history-list td[colspan],#approval-queue-list td[colspan],#urgent-deliveries-list td[colspan],#overdue-deliveries-list td[colspan],#hourly-deals-list td[colspan],#newdevice-deals-list td[colspan]{padding-right:14px;}
+#history-list td:last-child,#admin-history-list td:last-child,#approval-queue-list td:last-child,#urgent-deliveries-list td:last-child,#overdue-deliveries-list td:last-child,#hourly-deals-list td:last-child,#newdevice-deals-list td:last-child,#redinfo-deals-list td:last-child{padding-right:14px;}
+#history-list td:last-child button,#admin-history-list td:last-child button,#approval-queue-list td:last-child button,#urgent-deliveries-list td:last-child button,#overdue-deliveries-list td:last-child button,#hourly-deals-list td:last-child button,#newdevice-deals-list td:last-child button,#redinfo-deals-list td:last-child button{white-space:nowrap;}
+#history-list td[colspan],#admin-history-list td[colspan],#approval-queue-list td[colspan],#urgent-deliveries-list td[colspan],#overdue-deliveries-list td[colspan],#hourly-deals-list td[colspan],#newdevice-deals-list td[colspan],#redinfo-deals-list td[colspan]{padding-right:14px;}
 
 /* ---- Readability: heavier text weights (visual only) ---- */
 body{font-weight:500;-webkit-font-smoothing:antialiased;}
@@ -984,22 +984,22 @@ button.secondary,.btn,.tab-btn,.main-tab-btn,.subtab-btn,.task-subtab-btn,.rqa-s
 @media (max-width:600px){
   .wrap{padding-left:10px;padding-right:10px;}
   .card{padding:14px 14px;}
-  #history-list,#admin-history-list,#approval-queue-list,#urgent-deliveries-list,#overdue-deliveries-list,#hourly-deals-list,#newdevice-deals-list,#analysis-table-wrap{overflow-x:visible;}
-  #history-list table,#admin-history-list table,#approval-queue-list table,#urgent-deliveries-list table,#overdue-deliveries-list table,#hourly-deals-list table,#newdevice-deals-list table,#analysis-table-wrap table{display:block;width:100%;}
-  #history-list tbody,#admin-history-list tbody,#approval-queue-list tbody,#urgent-deliveries-list tbody,#overdue-deliveries-list tbody,#hourly-deals-list tbody,#newdevice-deals-list tbody,#analysis-table-wrap tbody{display:block;}
-  #history-list tr:has(> th),#admin-history-list tr:has(> th),#approval-queue-list tr:has(> th),#urgent-deliveries-list tr:has(> th),#overdue-deliveries-list tr:has(> th),#hourly-deals-list tr:has(> th),#newdevice-deals-list tr:has(> th),#analysis-table-wrap tr:has(> th){display:none;}
-  #history-list tr,#admin-history-list tr,#approval-queue-list tr,#urgent-deliveries-list tr,#overdue-deliveries-list tr,#hourly-deals-list tr,#newdevice-deals-list tr,#analysis-table-wrap tr{display:block;}
-  #history-list tr[data-orig]:not(:has(> td[colspan])),#admin-history-list tr[data-orig]:not(:has(> td[colspan])),#approval-queue-list tr[data-orig]:not(:has(> td[colspan])),#urgent-deliveries-list tr[data-orig]:not(:has(> td[colspan])),#overdue-deliveries-list tr[data-orig]:not(:has(> td[colspan])),#hourly-deals-list tr[data-orig]:not(:has(> td[colspan])),#newdevice-deals-list tr[data-orig]:not(:has(> td[colspan])),#analysis-table-wrap tr[data-orig]:not(:has(> td[colspan])){border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-top:10px;background:var(--surface);}
-  #history-list tr:has(> td[colspan]),#admin-history-list tr:has(> td[colspan]),#approval-queue-list tr:has(> td[colspan]),#urgent-deliveries-list tr:has(> td[colspan]),#overdue-deliveries-list tr:has(> td[colspan]),#hourly-deals-list tr:has(> td[colspan]),#newdevice-deals-list tr:has(> td[colspan]),#analysis-table-wrap tr:has(> td[colspan]){margin-top:-6px;}
-  #history-list tr:has(> td[colspan]),#admin-history-list tr:has(> td[colspan]),#approval-queue-list tr:has(> td[colspan]),#urgent-deliveries-list tr:has(> td[colspan]),#overdue-deliveries-list tr:has(> td[colspan]),#hourly-deals-list tr:has(> td[colspan]),#newdevice-deals-list tr:has(> td[colspan]),#analysis-table-wrap tr:has(> td[colspan]) > td{display:block;padding:0 0 4px;border:none;}
-  #history-list tr:not(:has(> td[colspan])) > td,#admin-history-list tr:not(:has(> td[colspan])) > td,#approval-queue-list tr:not(:has(> td[colspan])) > td,#urgent-deliveries-list tr:not(:has(> td[colspan])) > td,#overdue-deliveries-list tr:not(:has(> td[colspan])) > td,#hourly-deals-list tr:not(:has(> td[colspan])) > td,#newdevice-deals-list tr:not(:has(> td[colspan])) > td,#analysis-table-wrap tr:not(:has(> td[colspan])) > td{display:block;width:100%;padding:6px 0;overflow:hidden;border:none;text-align:right;position:static;background:transparent;white-space:normal;}
-  #history-list tr:not(:has(> td[colspan])) > td::before,#admin-history-list tr:not(:has(> td[colspan])) > td::before,#approval-queue-list tr:not(:has(> td[colspan])) > td::before,#urgent-deliveries-list tr:not(:has(> td[colspan])) > td::before,#overdue-deliveries-list tr:not(:has(> td[colspan])) > td::before,#hourly-deals-list tr:not(:has(> td[colspan])) > td::before,#newdevice-deals-list tr:not(:has(> td[colspan])) > td::before,#analysis-table-wrap tr:not(:has(> td[colspan])) > td::before{content:attr(data-label);float:left;margin-right:12px;max-width:45%;text-align:left;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text-secondary);padding-top:2px;}
-  #history-list td[data-label=""]::before,#admin-history-list td[data-label=""]::before,#approval-queue-list td[data-label=""]::before,#urgent-deliveries-list td[data-label=""]::before,#overdue-deliveries-list td[data-label=""]::before,#hourly-deals-list td[data-label=""]::before,#newdevice-deals-list td[data-label=""]::before,#analysis-table-wrap td[data-label=""]::before{display:none;}
-  #history-list td[data-label=""],#admin-history-list td[data-label=""],#approval-queue-list td[data-label=""],#urgent-deliveries-list td[data-label=""],#overdue-deliveries-list td[data-label=""],#hourly-deals-list td[data-label=""],#newdevice-deals-list td[data-label=""],#analysis-table-wrap td[data-label=""]{text-align:right;}
-  #history-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#admin-history-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#approval-queue-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#urgent-deliveries-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#overdue-deliveries-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#hourly-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#newdevice-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#analysis-table-wrap tr:not(:has(> td[colspan])) > td:last-child[data-label=""]{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:6px;border-top:1px solid var(--border);margin-top:4px;padding-top:10px;text-align:left;}
-  #history-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#admin-history-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#approval-queue-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#urgent-deliveries-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#overdue-deliveries-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#hourly-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#newdevice-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#analysis-table-wrap tr:not(:has(> td[colspan])) > td:last-child[data-label=""] button{flex:1 1 auto;margin:0;}
-  #history-list td:last-child[data-label=""]::before,#admin-history-list td:last-child[data-label=""]::before,#approval-queue-list td:last-child[data-label=""]::before,#urgent-deliveries-list td:last-child[data-label=""]::before,#overdue-deliveries-list td:last-child[data-label=""]::before,#hourly-deals-list td:last-child[data-label=""]::before,#newdevice-deals-list td:last-child[data-label=""]::before,#analysis-table-wrap td:last-child[data-label=""]::before{display:none;}
-  #history-list .desk-stepper,#admin-history-list .desk-stepper,#approval-queue-list .desk-stepper,#urgent-deliveries-list .desk-stepper,#overdue-deliveries-list .desk-stepper,#hourly-deals-list .desk-stepper,#newdevice-deals-list .desk-stepper,#analysis-table-wrap .desk-stepper{margin-left:auto;}
+  #history-list,#admin-history-list,#approval-queue-list,#urgent-deliveries-list,#overdue-deliveries-list,#hourly-deals-list,#newdevice-deals-list,#redinfo-deals-list,#analysis-table-wrap{overflow-x:visible;}
+  #history-list table,#admin-history-list table,#approval-queue-list table,#urgent-deliveries-list table,#overdue-deliveries-list table,#hourly-deals-list table,#newdevice-deals-list table,#redinfo-deals-list table,#analysis-table-wrap table{display:block;width:100%;}
+  #history-list tbody,#admin-history-list tbody,#approval-queue-list tbody,#urgent-deliveries-list tbody,#overdue-deliveries-list tbody,#hourly-deals-list tbody,#newdevice-deals-list tbody,#redinfo-deals-list tbody,#analysis-table-wrap tbody{display:block;}
+  #history-list tr:has(> th),#admin-history-list tr:has(> th),#approval-queue-list tr:has(> th),#urgent-deliveries-list tr:has(> th),#overdue-deliveries-list tr:has(> th),#hourly-deals-list tr:has(> th),#newdevice-deals-list tr:has(> th),#redinfo-deals-list tr:has(> th),#analysis-table-wrap tr:has(> th){display:none;}
+  #history-list tr,#admin-history-list tr,#approval-queue-list tr,#urgent-deliveries-list tr,#overdue-deliveries-list tr,#hourly-deals-list tr,#newdevice-deals-list tr,#redinfo-deals-list tr,#analysis-table-wrap tr{display:block;}
+  #history-list tr[data-orig]:not(:has(> td[colspan])),#admin-history-list tr[data-orig]:not(:has(> td[colspan])),#approval-queue-list tr[data-orig]:not(:has(> td[colspan])),#urgent-deliveries-list tr[data-orig]:not(:has(> td[colspan])),#overdue-deliveries-list tr[data-orig]:not(:has(> td[colspan])),#hourly-deals-list tr[data-orig]:not(:has(> td[colspan])),#newdevice-deals-list tr[data-orig]:not(:has(> td[colspan])),#redinfo-deals-list tr[data-orig]:not(:has(> td[colspan])),#analysis-table-wrap tr[data-orig]:not(:has(> td[colspan])){border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-top:10px;background:var(--surface);}
+  #history-list tr:has(> td[colspan]),#admin-history-list tr:has(> td[colspan]),#approval-queue-list tr:has(> td[colspan]),#urgent-deliveries-list tr:has(> td[colspan]),#overdue-deliveries-list tr:has(> td[colspan]),#hourly-deals-list tr:has(> td[colspan]),#newdevice-deals-list tr:has(> td[colspan]),#redinfo-deals-list tr:has(> td[colspan]),#analysis-table-wrap tr:has(> td[colspan]){margin-top:-6px;}
+  #history-list tr:has(> td[colspan]),#admin-history-list tr:has(> td[colspan]),#approval-queue-list tr:has(> td[colspan]),#urgent-deliveries-list tr:has(> td[colspan]),#overdue-deliveries-list tr:has(> td[colspan]),#hourly-deals-list tr:has(> td[colspan]),#newdevice-deals-list tr:has(> td[colspan]),#redinfo-deals-list tr:has(> td[colspan]),#analysis-table-wrap tr:has(> td[colspan]) > td{display:block;padding:0 0 4px;border:none;}
+  #history-list tr:not(:has(> td[colspan])) > td,#admin-history-list tr:not(:has(> td[colspan])) > td,#approval-queue-list tr:not(:has(> td[colspan])) > td,#urgent-deliveries-list tr:not(:has(> td[colspan])) > td,#overdue-deliveries-list tr:not(:has(> td[colspan])) > td,#hourly-deals-list tr:not(:has(> td[colspan])) > td,#newdevice-deals-list tr:not(:has(> td[colspan])) > td,#redinfo-deals-list tr:not(:has(> td[colspan])) > td,#analysis-table-wrap tr:not(:has(> td[colspan])) > td{display:block;width:100%;padding:6px 0;overflow:hidden;border:none;text-align:right;position:static;background:transparent;white-space:normal;}
+  #history-list tr:not(:has(> td[colspan])) > td::before,#admin-history-list tr:not(:has(> td[colspan])) > td::before,#approval-queue-list tr:not(:has(> td[colspan])) > td::before,#urgent-deliveries-list tr:not(:has(> td[colspan])) > td::before,#overdue-deliveries-list tr:not(:has(> td[colspan])) > td::before,#hourly-deals-list tr:not(:has(> td[colspan])) > td::before,#newdevice-deals-list tr:not(:has(> td[colspan])) > td::before,#redinfo-deals-list tr:not(:has(> td[colspan])) > td::before,#analysis-table-wrap tr:not(:has(> td[colspan])) > td::before{content:attr(data-label);float:left;margin-right:12px;max-width:45%;text-align:left;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text-secondary);padding-top:2px;}
+  #history-list td[data-label=""]::before,#admin-history-list td[data-label=""]::before,#approval-queue-list td[data-label=""]::before,#urgent-deliveries-list td[data-label=""]::before,#overdue-deliveries-list td[data-label=""]::before,#hourly-deals-list td[data-label=""]::before,#newdevice-deals-list td[data-label=""]::before,#redinfo-deals-list td[data-label=""]::before,#analysis-table-wrap td[data-label=""]::before{display:none;}
+  #history-list td[data-label=""],#admin-history-list td[data-label=""],#approval-queue-list td[data-label=""],#urgent-deliveries-list td[data-label=""],#overdue-deliveries-list td[data-label=""],#hourly-deals-list td[data-label=""],#newdevice-deals-list td[data-label=""],#redinfo-deals-list td[data-label=""],#analysis-table-wrap td[data-label=""]{text-align:right;}
+  #history-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#admin-history-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#approval-queue-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#urgent-deliveries-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#overdue-deliveries-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#hourly-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#newdevice-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#redinfo-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#analysis-table-wrap tr:not(:has(> td[colspan])) > td:last-child[data-label=""]{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:6px;border-top:1px solid var(--border);margin-top:4px;padding-top:10px;text-align:left;}
+  #history-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#admin-history-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#approval-queue-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#urgent-deliveries-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#overdue-deliveries-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#hourly-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#newdevice-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#redinfo-deals-list tr:not(:has(> td[colspan])) > td:last-child[data-label=""],#analysis-table-wrap tr:not(:has(> td[colspan])) > td:last-child[data-label=""] button{flex:1 1 auto;margin:0;}
+  #history-list td:last-child[data-label=""]::before,#admin-history-list td:last-child[data-label=""]::before,#approval-queue-list td:last-child[data-label=""]::before,#urgent-deliveries-list td:last-child[data-label=""]::before,#overdue-deliveries-list td:last-child[data-label=""]::before,#hourly-deals-list td:last-child[data-label=""]::before,#newdevice-deals-list td:last-child[data-label=""]::before,#redinfo-deals-list td:last-child[data-label=""]::before,#analysis-table-wrap td:last-child[data-label=""]::before{display:none;}
+  #history-list .desk-stepper,#admin-history-list .desk-stepper,#approval-queue-list .desk-stepper,#urgent-deliveries-list .desk-stepper,#overdue-deliveries-list .desk-stepper,#hourly-deals-list .desk-stepper,#newdevice-deals-list .desk-stepper,#redinfo-deals-list .desk-stepper,#analysis-table-wrap .desk-stepper{margin-left:auto;}
   .desk-pager{justify-content:space-between;}
 }
 
@@ -1285,7 +1285,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
     <button type="button" id="confirmation-section-urgent" data-confirmation-section="urgent">🔴 Urgent Deliveries<span id="urgent-count-badge"></span></button>
     <button type="button" id="confirmation-section-overdue" data-confirmation-section="overdue">⏰ Overdue<span id="overdue-count-badge"></span></button>
     <button type="button" id="confirmation-section-hourly" data-confirmation-section="hourly">⚡ Hourly Deal<span id="hourly-count-badge"></span></button>
-    <button type="button" id="confirmation-section-newdevice" data-confirmation-section="newdevice">🔧 New Device<span id="newdevice-count-badge"></span></button>
+    <button type="button" id="confirmation-section-redinfo" data-confirmation-section="redinfo">📋 Redemption Info Needed<span id="redinfo-count-badge"></span></button>
     <button type="button" id="confirmation-section-my" data-confirmation-section="my">My Saved Confirmations</button>
     <button type="button" id="confirmation-section-queue" data-confirmation-section="queue">Approval Queue</button>
     <button type="button" id="confirmation-section-all" data-confirmation-section="all">All Confirmations</button>
@@ -1309,10 +1309,10 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
     <div id="hourly-deals-list"></div>
   </div>
 
-  <div class="card" id="newdevice-deals-card" style="display:none;">
-    <p class="card-title" id="newdevice-deals-title">🔧 New Device deals</p>
-    <p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px;">Pending confirmations containing New Device products. Badges show which products are flagged — earliest delivery first. Admins see all deals; everyone else sees only their own.</p>
-    <div id="newdevice-deals-list"></div>
+  <div class="card" id="redinfo-deals-card" style="display:none;">
+    <p class="card-title" id="redinfo-deals-title">📋 Redemption Info Needed</p>
+    <p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px;">Stock-Out (R) deals past Level 1 approval where customer redemption info is not yet ticked as received — closest delivery date first. 🔴 marks delivery within 14 days or already past. Admins see all deals; everyone else sees only their own. Only Admin Level 3 and Super Admin can tick.</p>
+    <div id="redinfo-deals-list"></div>
   </div>
 
   <div class="card" id="my-history-card">
@@ -1581,7 +1581,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
 <div id="asset-l3-approve-modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(43,42,40,.45);z-index:1100;align-items:center;justify-content:center;padding:16px;">
   <div style="width:100%;max-width:560px;max-height:calc(100vh - 32px);overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px 24px;display:flex;flex-direction:column;gap:10px;">
     <h2 style="margin:0;font-size:16px;">Approve Asset ID <span id="asset-l3-approve-modal-id"></span> — Level 3</h2>
-    <p style="margin:0;font-size:13px;color:var(--text-secondary);">Level 3 approval requires the counterparty's company and bank details below. They are saved to the agreement and the Asset Approval Record List.</p>
+    <p style="margin:0;font-size:13px;color:var(--text-secondary);"><span id="asset-l3-approve-modal-intro">Level 3 approval requires the counterparty's company and bank details below.</span> They are saved to the agreement and the Asset Approval Record List.</p>
     <div id="asset-l3-approve-modal-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 14px;"></div>
     <div id="asset-l3-approve-modal-error" style="display:none;font-size:12px;color:#8a2d1f;background:#fdecea;border:1px solid #e2a49a;border-radius:6px;padding:8px 10px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
@@ -2006,6 +2006,15 @@ const SRC_TECH_COLUMN_NAME = 'Source Tech';
 // emails every Admin Level 3 plus the deal's BD in-charge (see
 // notifyDealFlags) and lists the deal under the matching Confirmations tab.
 const DEAL_FLAG_COLUMN_NAMES = { hourly:'Hourly Deal', newDevice:'New Device' };
+// ---- Customer redemption info follow-up (RECs, Stock-Out (R)) ----
+// Admin Level 3 / Super Admin tick a deal once ALL redemption info has been received.
+// Stored on every product row in two columns located by HEADER NAME — add
+// "Redemption Info Received By" and "Redemption Info Received Date" to the
+// TradeDealLog table (the end is safest).
+const REDINFO_COLUMN_NAMES = { by:'Redemption Info Received By', date:'Redemption Info Received Date' };
+const REDINFO_DUE_DAYS = 14;
+// Deals whose delivery date is before this go-live date are not chased.
+const REDINFO_START_DATE = '2026-12-10';
 // ---- Redemption Docs request (admin-initiated) ----
 // Redemption Documents are no longer required automatically the moment a
 // Stock-Out (R)/Stock-In (R) REC deal reaches Level 3 Approved. Instead an
@@ -2279,6 +2288,11 @@ const ASSET_L3_FIELDS = [
   { key:'address',           label:'Invoice Address',     placeholder:'Full invoice address', multiline:true }
 ];
 const ASSET_L3_PENDING_TEXT = 'To be filled at Level 3 approval';
+// Self Manage doesn't collect the finance / bank details at Level 3.
+const ASSET_SM_L3_SKIP = ['financeEmail','bankName','bankAccountNumber','swiftCode'];
+function assetL3FieldsFor(type){
+  return type === 'Self Manage' ? ASSET_L3_FIELDS.filter(f => ASSET_SM_L3_SKIP.indexOf(f.key) < 0) : ASSET_L3_FIELDS;
+}
 const STATUS_APPROVED = "Approved";
 const STATUS_REJECTED = "Rejected";
 // Revert replaces outright Reject at every stage of the main 3-level chain
@@ -2698,7 +2712,7 @@ function confirmationSectionAllowed(section){
   // Asset agreements have no delivery dates or deal flags; Hourly Deal /
   // New Device flags exist on RECs only.
   if(section === 'urgent' || section === 'overdue') return typeTab !== 'asset';
-  if(section === 'hourly' || section === 'newdevice') return typeTab === 'recs';
+  if(section === 'hourly' || section === 'redinfo') return typeTab === 'recs';
   if(section === 'my') return canBuildAgreement();
   if(section === 'queue') return isAdmin;
   if(section === 'all') return true;
@@ -2718,8 +2732,8 @@ function setConfirmationSection(section){
   if(overdueCard) overdueCard.style.display = section === 'overdue' ? 'block' : 'none';
   const hourlyCard = document.getElementById('hourly-deals-card');
   if(hourlyCard) hourlyCard.style.display = section === 'hourly' ? 'block' : 'none';
-  const newDeviceCard = document.getElementById('newdevice-deals-card');
-  if(newDeviceCard) newDeviceCard.style.display = section === 'newdevice' ? 'block' : 'none';
+  const redInfoCard = document.getElementById('redinfo-deals-card');
+  if(redInfoCard) redInfoCard.style.display = section === 'redinfo' ? 'block' : 'none';
   const myCard = document.getElementById('my-history-card');
   const queueCard = document.getElementById('approval-queue-card');
   const allCard = document.getElementById('admin-history-card');
@@ -2737,7 +2751,7 @@ function refreshConfirmationSectionSelector(){
   if(myBtn) myBtn.style.display = confirmationSectionAllowed('my') ? 'inline-block' : 'none';
   if(queueBtn) queueBtn.style.display = confirmationSectionAllowed('queue') ? 'inline-block' : 'none';
   if(allBtn) allBtn.style.display = 'inline-block';
-  ['urgent','overdue','hourly','newdevice'].forEach(sec=>{
+  ['urgent','overdue','hourly','redinfo'].forEach(sec=>{
     const b = document.getElementById('confirmation-section-' + sec);
     if(b) b.style.display = confirmationSectionAllowed(sec) ? 'inline-block' : 'none';
   });
@@ -4400,6 +4414,12 @@ function dealFlagColumnIndexes(tableName){
     newDevice: names.indexOf(normalizeHeaderName(DEAL_FLAG_COLUMN_NAMES.newDevice))
   };
 }
+function redInfoColumnIndexes(tableName){
+  const names = (tableColumnNamesCache[tableName] || []).map(normalizeHeaderName);
+  const by = names.indexOf(normalizeHeaderName(REDINFO_COLUMN_NAMES.by));
+  const date = names.indexOf(normalizeHeaderName(REDINFO_COLUMN_NAMES.date));
+  return (by >= 0 && date >= 0) ? { by, date } : null;
+}
 function isDealFlagOn(v){ return /^(yes|y|true|1)$/i.test(String(v ?? '').trim()); }
 function missingRedReturnColumnNames(tableName){
   const norm = (tableColumnNamesCache[tableName] || []).map(normalizeHeaderName);
@@ -4707,6 +4727,7 @@ async function getCanonicalTableRows(tableName){
   const srcTechIdx = srcTechColumnIndex(tableName);
   const tcIdx = tcFileColumnIndex(tableName);
   const flagIdx = dealFlagColumnIndexes(tableName);
+  const redInfoIdx = redInfoColumnIndexes(tableName);
   const cache = rawLogRowCache[tableName] = {};
   rawLogRowCacheHeaders[tableName] = tableHeaderSignature(tableName);
   return rows.map(r => {
@@ -4727,10 +4748,12 @@ async function getCanonicalTableRows(tableName){
     if(out.values && out.values[0]) out.values[0].__srcTech = srcTechIdx >= 0 ? String(raw[srcTechIdx] ?? '').trim() : '';
     // Trade Confirmation file link (Climate Impact X RECs deals).
     if(out.values && out.values[0]) out.values[0].__tcFile = tcIdx >= 0 ? String(raw[tcIdx] ?? '').trim() : '';
+    // Customer redemption info received tick — read via redInfoState.
+    if(out.values && out.values[0] && redInfoIdx) out.values[0].__redInfo = { by: String(raw[redInfoIdx.by] ?? '').trim(), date: String(raw[redInfoIdx.date] ?? '').trim() };
     // Hourly Deal / New Device flags (RECs) — read via dealFlags.
     if(out.values && out.values[0]) out.values[0].__flags = {
       hourly: flagIdx.hourly >= 0 && isDealFlagOn(raw[flagIdx.hourly]),
-      newDevice: flagIdx.newDevice >= 0 && isDealFlagOn(raw[flagIdx.newDevice])
+      newDevice: false // tickbox removed; the column is kept but ignored
     };
     return out;
   });
@@ -4843,10 +4866,21 @@ async function updateCanonicalTableRow(tableName, rowIndex, values, l2Override, 
     const i = flagIdx[k];
     if(i < 0) return;
     const cached = (rawLogRowCache[tableName] || {})[rowIndex];
-    const v = values.__flagsWrite ? (values.__flagsWrite[k] ? 'Yes' : '') : (cached ? (cached[i] ?? '') : (raw[i] ?? ''));
+    const v = (k === 'hourly' && values.__flagsWrite) ? (values.__flagsWrite[k] ? 'Yes' : '') : (cached ? (cached[i] ?? '') : (raw[i] ?? ''));
     while(raw.length <= i) raw.push('');
     raw[i] = v;
   });
+  // Redemption info received — same "write if given, else preserve" rule.
+  const redInfoIdx = redInfoColumnIndexes(tableName);
+  if(redInfoIdx){
+    const cached = (rawLogRowCache[tableName] || {})[rowIndex];
+    ['by','date'].forEach(k => {
+      const i = redInfoIdx[k];
+      const v = values.__redInfoWrite ? values.__redInfoWrite[k] : (cached ? (cached[i] ?? '') : (raw[i] ?? ''));
+      while(raw.length <= i) raw.push('');
+      raw[i] = v;
+    });
+  }
   return updateTableRow(tableName, rowIndex, raw);
 }
 async function getAllCanonicalDealRows(){
@@ -6408,6 +6442,7 @@ async function approveDeal(dealId, file, transferOverrides){
   }
   const idForNotifications = assignedDealId || dealId;
   await notifyNextApprover(nextStatus, idForNotifications, matching[0].values[0][MC.description], editSummary);
+  if(currentStatus === STATUS_PENDING_1) await notifyRedemptionInfoDue(idForNotifications, matching);
   // Also let the OTHER admins at the level that was just used know it's
   // already been actioned (e.g. the other Level 3 admins when one Level 3
   // admin approves), so they don't waste time on a deal that's moved on —
@@ -7853,6 +7888,94 @@ function wireConfirmationFilterBar(key, listElId, searchElId, statusElId, typeEl
 // that's overdue or due within 7 days. Visible to every user; the details
 // inside are only shown to the deal's related users and admins (see below).
 // Hidden when there are none.
+// null when the deal isn't tracked; otherwise {received, by, date, days, due}.
+function redInfoState(g){
+  if(!g || !g.rows || !g.rows.length) return null;
+  const v = g.rows[0].values[0];
+  if(g.rows[0]._sourceTable === CC_LOG_TABLE_NAME) return null;
+  if(String(v[MC.supplyDemand] || '').trim() !== 'Stock-Out (R)') return null;
+  const status = dealGroupStatus(g.rows);
+  if(status === STATUS_REJECTED || status === STATUS_CANCELLED) return null;
+  if(!String(v[MC.approvedBy1] || '').trim() || status === STATUS_PENDING_1 || status === STATUS_REVERTED_1) return null;
+  // Every product must be stamped; a product added later re-opens the follow-up.
+  const received = g.rows.every(r => r.values[0].__redInfo && r.values[0].__redInfo.date);
+  const ms = groupEarliestDeliveryEndMs(g);
+  if(ms === Infinity || ms < Date.parse(REDINFO_START_DATE)) return null;
+  const t = new Date();
+  const days = Math.round((ms - Date.UTC(t.getFullYear(), t.getMonth(), t.getDate())) / 86400000);
+  const info = v.__redInfo || {};
+  return { received, by: info.by, date: info.date, days, due: !received && days <= REDINFO_DUE_DAYS && !dealRedemptionConfirmation(g.rows) };
+}
+function redInfoBadgeHtml(g){
+  const st = redInfoState(g);
+  if(!st) return '';
+  const color = st.received ? '#2e6b34' : (st.due ? '#8a2d1f' : 'var(--text-secondary)');
+  const when = st.days < 0 ? 'delivery ' + (-st.days) + ' day(s) ago' : (st.days === 0 ? 'delivery today' : st.days + ' day(s) to delivery');
+  const text = st.received
+    ? '✅ Redemption info received' + (st.by ? ' by ' + st.by : '') + (st.date ? ', ' + formatStoredDateTime(st.date) : '')
+    : (st.due ? '🔴 Follow up: redemption info not received (' + when + ')' : '⏳ Awaiting redemption info');
+  const id = escapeHtml(g.rows[0].values[0][MC.dealId] || '');
+  const tick = canRequestRedemptionRole()
+    ? '<label style="display:flex;align-items:center;gap:6px;margin:2px 0 0;font-size:11px;font-weight:normal;text-transform:none;letter-spacing:normal;cursor:pointer;"><input type="checkbox" class="redinfo-cb" data-dealid="' + id + '"' + (st.received ? ' checked' : '') + ' style="width:auto;margin:0;"/> All redemption info received</label>'
+    : '';
+  return '<div style="font-size:11px;margin-top:3px;color:' + color + ';">' + escapeHtml(text) + tick + '</div>';
+}
+async function setRedemptionInfoReceived(dealId, received){
+  if(!canRequestRedemptionRole()) throw new Error('Only an Admin Level 3 or Super Admin can update this.');
+  await ensureFreshWorkbookSession();
+  const tableName = STANDARD_LOG_TABLE_NAME;
+  const rows = await getCanonicalTableRows(tableName);
+  if(!redInfoColumnIndexes(tableName)){
+    throw new Error('The TradeDealLog table in SharePoint is missing the "' + REDINFO_COLUMN_NAMES.by + '" and/or "' + REDINFO_COLUMN_NAMES.date + '" columns. Add them at the end of the table, then try again.');
+  }
+  const matching = rows.filter(r => String(r.values[0][MC.dealId] || '').trim() === dealId);
+  if(!matching.length) throw new Error('This deal could not be found — please refresh the page.');
+  const stamp = received ? { by: currentAccount.username, date: new Date().toISOString() } : { by:'', date:'' };
+  for(const r of matching){
+    const values = r.values[0].slice();
+    values.__redInfoWrite = stamp;
+    await updateCanonicalTableRow(tableName, r.index, values);
+  }
+}
+document.addEventListener('change', async e => {
+  const cb = e.target && e.target.classList && e.target.classList.contains('redinfo-cb') ? e.target : null;
+  if(!cb) return;
+  const dealId = cb.getAttribute('data-dealid');
+  const received = cb.checked;
+  const q = received ? 'Confirm ALL redemption info has been received for Deal ID ' : 'Remove the "redemption info received" tick for Deal ID ';
+  if(!confirm(q + friendlyDealId(dealId) + '?')){ cb.checked = !received; return; }
+  cb.disabled = true;
+  try{
+    await setRedemptionInfoReceived(dealId, received);
+    await loadHistory();
+  }catch(err){
+    cb.checked = !received;
+    cb.disabled = false;
+    alert(err.message);
+  }
+});
+// Sent once at Level 1 approval when delivery is already within 14 days.
+// Later reminders need the daily Power Automate flow. Best effort.
+async function notifyRedemptionInfoDue(dealId, rows){
+  try{
+    const g = { rows: rows.map(r => ({ values: [Object.assign(r.values[0].slice(), { __redInfo: null })], _sourceTable: r._sourceTable })) };
+    g.rows[0].values[0][MC.status] = STATUS_PENDING_2;
+    g.rows[0].values[0][MC.approvedBy1] = currentAccount.username;
+    g.rows[0].values[0][MC.dealId] = dealId;
+    const st = redInfoState(g);
+    if(!st || !st.due) return;
+    const v = rows[0].values[0];
+    const to = ['operations@saxonrenewables.com'];
+    const bd = bdInChargeEmail(v[MC.salesPic]);
+    if(bd) to.push(bd); else console.warn('No email on file for BD in-charge ' + v[MC.salesPic]);
+    const html = '<p>Deal ID <strong>' + escapeHtml(friendlyDealId(dealId)) + '</strong> (' + escapeHtml(v[MC.company] || '') + ') is a Stock-Out (R) deal with delivery on <strong>' + escapeHtml(formatStoredDate(v[MC.deliveryStart])) + '</strong>.</p>' +
+      '<p><strong>BD:</strong> please ask your customer to fill in the Redemption Information form (Redemption Form tab) and send it to Operations.<br><strong>Operations:</strong> once all info is received, tick "All redemption info received" on the deal.</p>' +
+      '<p><a href="' + dealDeepLink(dealId) + '">Open it in the Trade Confirmation app</a></p>';
+    await sendMailGraph(to, '[Follow up] Redemption info needed — Deal ' + friendlyDealId(dealId), html);
+  }catch(err){
+    console.error('Redemption info reminder email failed', err);
+  }
+}
 function renderUrgentDeliveries(){
   // Admins / Superadmin see every deal. Everyone else only sees deals they own,
   // are BD in-charge of, or are tagged on (same set as My Saved Confirmations).
@@ -7881,16 +8004,17 @@ function renderUrgentDeliveries(){
   // Deal flags (Hourly Deal / New Device): same visibility rule as above,
   // pending/reverted deals only (tier 0), earliest delivery first.
   const hourlyDeals = source.filter(g => groupSortTier(g) === 0 && dealFlags(g.rows).hourly).sort(compareGroupsByDeliveryEnd);
-  const newDeviceDeals = source.filter(g => groupSortTier(g) === 0 && dealFlags(g.rows).newDevice).sort(compareGroupsByDeliveryEnd);
   renderDeliveryList({
     groups: hourlyDeals, listId: 'hourly-deals-list', badgeId: 'hourly-count-badge',
     titleId: 'hourly-deals-title', titleText: '⚡ Hourly Deal products', productFlag: 'hourly',
     emptyText: 'No pending Hourly Deals right now.'
   });
+  const redInfoDue = source.filter(g => { const st = redInfoState(g); return st && !st.received && !dealRedemptionConfirmation(g.rows); })
+    .sort((a,b) => groupEarliestDeliveryEndMs(a) - groupEarliestDeliveryEndMs(b));
   renderDeliveryList({
-    groups: newDeviceDeals, listId: 'newdevice-deals-list', badgeId: 'newdevice-count-badge',
-    titleId: 'newdevice-deals-title', titleText: '🔧 New Device products', productFlag: 'newDevice',
-    emptyText: 'No pending New Device deals right now.'
+    groups: redInfoDue, listId: 'redinfo-deals-list', badgeId: 'redinfo-count-badge',
+    titleId: 'redinfo-deals-title', titleText: '📋 Redemption Info Needed',
+    emptyText: 'No deals are waiting for redemption info.'
   });
 }
 function renderDeliveryList(cfg){
@@ -8654,6 +8778,7 @@ function renderHistoryTable(el, groups, opts){
         agreementLink+
         redemptionBadge+
         dealFlagBadgesHtml(g.rows)+
+        redInfoBadgeHtml(g)+
         (isTaggedViewer
           ? '<div style="font-size:11px;color:#4a2d63;margin-top:2px;">👁 You\'re tagged on this deal — view only</div>'
           : (taggedBdName ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Tagged: '+escapeHtml(taggedBdName)+' (view only)</div>' : ''))+
@@ -11218,9 +11343,8 @@ function dealFlagsCheckboxesHtml(prefix, flags){
   const lbl = 'display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:normal;text-transform:none;letter-spacing:normal;cursor:pointer;';
   return '<div style="display:flex;gap:6px 22px;flex-wrap:wrap;">' +
     '<label style="'+lbl+'"><input type="checkbox" class="deal-flag-cb" data-prefix="'+prefix+'" id="'+prefix+'hourly-deal"'+(flags.hourly?' checked':'')+' style="width:auto;margin:0;"/> <span>⚡ Hourly Deal</span></label>' +
-    '<label style="'+lbl+'"><input type="checkbox" class="deal-flag-cb" data-prefix="'+prefix+'" id="'+prefix+'new-device"'+(flags.newDevice?' checked':'')+' style="width:auto;margin:0;"/> <span>🔧 New Device</span></label>' +
   '</div>' +
-  '<div class="deal-flag-note" id="'+prefix+'flag-note"'+(on?' style="display:block;"':'')+'>Please write the details in this product&#39;s <strong>Special remarks</strong> (required when Hourly Deal or New Device is ticked).</div>';
+  '<div class="deal-flag-note" id="'+prefix+'flag-note"'+(on?' style="display:block;"':'')+'>Please write the details in this product&#39;s <strong>Special remarks</strong> (required when Hourly Deal is ticked).</div>';
 }
 function dealFlagsProductHtml(n){
   return '<div id="t'+n+'-deal-flags-wrap" style="grid-column:1 / -1;"><div class="field-label-row"><label>Product flags (Admin Level 3 and BD in-charge are emailed when ticked)</label></div>' +
@@ -11271,7 +11395,13 @@ function syncDeliveryMinDates(){
     if(el.min !== min) el.min = min;
   });
 }
+function syncRedInfoNote(){
+  const note = document.getElementById('h-redinfo-note');
+  if(note) note.style.display = (currentProductMode !== 'carboncredit' && val('h-order') === 'Stock-Out (R)') ? 'block' : 'none';
+}
+document.addEventListener('change', e => { if(e.target && e.target.id === 'h-order') syncRedInfoNote(); });
 function syncSpotDelivery(){
+  syncRedInfoNote();
   syncDeliveryMinDates();
   document.querySelectorAll('[id$="-spot-wrap"]').forEach(w => {
     const m = /^t(\d+)-spot-wrap$/.exec(w.id);
@@ -11799,6 +11929,7 @@ document.getElementById('header-fields').innerHTML =
   headerField('BD in-charge', selectHtml('h-bd',BD_NAMES,'','Select BD in-charge'),'h-bd') +
   '<div style="grid-column:1 / -1;">'+headerField('Tag BD in-charge (optional — view only)', tagBdChecklistHtml('h-tag-bd','','h-bd'),'h-tag-bd')+'</div>' +
   headerField('Order type', selectHtml('h-order',ORDER_TYPES,'','Select order type'),'h-order') +
+  '<div id="h-redinfo-note" style="display:none;grid-column:1 / -1;font-size:12px;color:#7a3b12;background:#fdf1e6;border:1px solid #e8b88a;border-radius:8px;padding:8px 10px;">📋 Please ask your customer to fill in the <strong>Redemption Information form</strong> (Redemption Form tab) and send it to Operations <strong>at least 2 weeks before delivery</strong>.</div>' +
   '<div id="h-role-wrap"><label for="h-role">Buyer or Seller</label>'+
   '<input type="text" id="h-role" value="Seller" readonly/></div>' +
   headerField('Buyer/Seller Full Name', textHtml('h-buyer','Company name'),'h-buyer') +
@@ -15954,6 +16085,10 @@ async function onNotifPanelClick(e){
     });
     const mcvCell = document.getElementById('asset-mcv-cell');
     if(mcvCell) mcvCell.classList.toggle('asset-mcv-right', agreementType === 'Self Manage');
+    const noteEl = document.getElementById('asset-l3-note-fields');
+    if(noteEl) noteEl.textContent = agreementType === 'Self Manage'
+      ? 'Registration Number and Invoice Address'
+      : 'Registration Number, Finance Email, Bank Name, Bank Account Number, Swift Code and Invoice Address';
   }
 
   function buildHeaderFields(){
@@ -15981,7 +16116,7 @@ async function onNotifPanelClick(e){
         lockableField('Invoice Address', '<textarea id="asset-h-address" placeholder="N/A" rows="2"></textarea>', 'asset-h-address')+
       '</div>' +
       '<div style="grid-column:1 / -1;font-size:12px;color:var(--text-secondary);background:var(--surface-2, rgba(127,127,127,.08));border:1px dashed var(--border);border-radius:8px;padding:8px 10px;">'+
-        'ℹ️ <strong>Registration Number, Finance Email, Bank Name, Bank Account Number, Swift Code and Invoice Address</strong> are filled in by the Level 3 approver when approving — no need to enter them here.'+
+        'ℹ️ <strong id="asset-l3-note-fields"></strong> are filled in by the Level 3 approver when approving — no need to enter them here.'+
       '</div>';
 
     document.getElementById('asset-agreement-fields').innerHTML =
@@ -16716,10 +16851,12 @@ async function onNotifPanelClick(e){
     rows.push(['Contact Person', val('asset-h-contact-person')]);
     rows.push(['Phone Number', val('asset-h-phone')]);
     rows.push(['Email', val('asset-h-email')]);
-    rows.push(['Finance Email', ASSET_L3_PENDING_TEXT]);
-    rows.push(['Bank Name', ASSET_L3_PENDING_TEXT]);
-    rows.push(['Bank Account Number', ASSET_L3_PENDING_TEXT]);
-    rows.push(['Swift Code', ASSET_L3_PENDING_TEXT]);
+    if(agreementType !== 'Self Manage'){
+      rows.push(['Finance Email', ASSET_L3_PENDING_TEXT]);
+      rows.push(['Bank Name', ASSET_L3_PENDING_TEXT]);
+      rows.push(['Bank Account Number', ASSET_L3_PENDING_TEXT]);
+      rows.push(['Swift Code', ASSET_L3_PENDING_TEXT]);
+    }
     rows.push(['Agreement Start Date', formatDisplayDate(val('asset-h-agreement-start'))]);
     rows.push(['Agreement End Date', formatDisplayDate(val('asset-h-agreement-end'))]);
     rows.push(['Registry', registryDisplayName(val('asset-h-registry'))]);
@@ -18027,8 +18164,18 @@ function assetL3DetailsFromValues(values, mc){
   return d;
 }
 // Returns the labels of any Level 3 company detail that is still blank.
-function missingAssetL3Details(d){
-  return ASSET_L3_FIELDS.filter(f => !String((d && d[f.key]) || '').trim()).map(f => f.label);
+function missingAssetL3Details(d, type){
+  return assetL3FieldsFor(type).filter(f => !String((d && d[f.key]) || '').trim()).map(f => f.label);
+}
+// Agreements saved before Self Manage dropped the finance / bank details
+// still have those "To be filled" rows in their stored table — remove them.
+function stripAssetSkippedL3Rows(html, type){
+  if(!html || type !== 'Self Manage') return html;
+  let out = String(html);
+  ASSET_L3_FIELDS.filter(f => ASSET_SM_L3_SKIP.indexOf(f.key) >= 0).forEach(f => {
+    out = out.replace(new RegExp('<tr[^>]*><td[^>]*>' + f.label + '</td><td[^>]*>' + ASSET_L3_PENDING_TEXT + '</td></tr>', 'g'), '');
+  });
+  return out;
 }
 // Replaces the value cell of each Level 3 row ("Registration Number", ...)
 // in the stored Details table, so View shows what Level 3 entered.
@@ -18058,8 +18205,8 @@ async function approveAssetDeal(assetId, file, l3Details){
   let l3 = null;
   if(currentStatus === STATUS_PENDING_3){
     l3 = {};
-    ASSET_L3_FIELDS.forEach(f => { l3[f.key] = String((l3Details && l3Details[f.key]) || '').trim(); });
-    const missingL3 = missingAssetL3Details(l3);
+    assetL3FieldsFor(type).forEach(f => { l3[f.key] = String((l3Details && l3Details[f.key]) || '').trim(); });
+    const missingL3 = missingAssetL3Details(l3, type);
     if(missingL3.length) throw new Error('Level 3 approval requires these company details to be filled in: ' + missingL3.join(', ') + '.');
   }
   const nowIso = new Date().toISOString();
@@ -18103,8 +18250,8 @@ async function approveAssetDeal(assetId, file, l3Details){
       values[mc.agreementFileUrl] = uploaded.webUrl;
     }
     if(l3){
-      ASSET_L3_FIELDS.forEach(f => { values[mc[f.key]] = l3[f.key]; });
-      if(values[mc.generatedHtml]) values[mc.generatedHtml] = patchAssetL3DetailsInHtml(values[mc.generatedHtml], l3);
+      assetL3FieldsFor(type).forEach(f => { values[mc[f.key]] = l3[f.key]; });
+      if(values[mc.generatedHtml]) values[mc.generatedHtml] = patchAssetL3DetailsInHtml(stripAssetSkippedL3Rows(values[mc.generatedHtml], type), l3);
     }
     await updateTableRow(tableName, r.index, values);
     if(nextStatus === STATUS_APPROVED){
@@ -18511,12 +18658,16 @@ document.getElementById('asset-approve-modal-submit').addEventListener('click', 
 });
 /* ---- Level 3 approve modal: company details are entered here ---- */
 let assetL3ApproveModalId = null;
+let assetL3ApproveModalType = null;
 function openAssetL3ApproveModal(assetId){
   assetL3ApproveModalId = assetId;
   document.getElementById('asset-l3-approve-modal-id').textContent = friendlyAssetId(assetId);
   const g = findAssetRowGroupInCache(assetId);
   const existing = g ? assetL3DetailsFromValues(g.rows[0].values[0], g.mc) : {};
-  document.getElementById('asset-l3-approve-modal-fields').innerHTML = ASSET_L3_FIELDS.map(f => {
+  assetL3ApproveModalType = g ? g.type : null;
+  document.getElementById('asset-l3-approve-modal-intro').textContent =
+    'Level 3 approval requires the counterparty\'s ' + (assetL3ApproveModalType === 'Self Manage' ? 'company details' : 'company and bank details') + ' below.';
+  document.getElementById('asset-l3-approve-modal-fields').innerHTML = assetL3FieldsFor(assetL3ApproveModalType).map(f => {
     const id = 'asset-l3-f-' + f.key;
     const v = escapeHtml(existing[f.key] || '');
     const input = f.multiline
@@ -18543,19 +18694,19 @@ document.getElementById('asset-l3-approve-modal-submit').addEventListener('click
   const btn = document.getElementById('asset-l3-approve-modal-submit');
   errEl.style.display = 'none';
   const d = {};
-  ASSET_L3_FIELDS.forEach(f => {
+  assetL3FieldsFor(assetL3ApproveModalType).forEach(f => {
     const el = document.getElementById('asset-l3-f-' + f.key);
     if(el) el.style.borderColor = '';
     d[f.key] = el ? String(el.value || '').trim() : '';
   });
-  const missing = missingAssetL3Details(d);
+  const missing = missingAssetL3Details(d, assetL3ApproveModalType);
   if(missing.length){
-    ASSET_L3_FIELDS.forEach(f => { if(!d[f.key]){ const el = document.getElementById('asset-l3-f-' + f.key); if(el) el.style.borderColor = '#c0392b'; } });
+    assetL3FieldsFor(assetL3ApproveModalType).forEach(f => { if(!d[f.key]){ const el = document.getElementById('asset-l3-f-' + f.key); if(el) el.style.borderColor = '#c0392b'; } });
     errEl.textContent = 'Please fill in: ' + missing.join(', ') + '.';
     errEl.style.display = 'block';
     return;
   }
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.financeEmail)){
+  if(assetL3ApproveModalType !== 'Self Manage' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.financeEmail)){
     document.getElementById('asset-l3-f-financeEmail').style.borderColor = '#c0392b';
     errEl.textContent = 'Please enter a valid Finance Email address.';
     errEl.style.display = 'block';
@@ -19629,7 +19780,7 @@ document.getElementById('redemption-refresh-btn').addEventListener('click', ()=>
 <script>
 /* ===== Desk: Confirmations enhancer (visual only — reads rendered tables & caches; never writes data) ===== */
 (function(){
-  var LISTS=['history-list','admin-history-list','approval-queue-list','urgent-deliveries-list','overdue-deliveries-list','hourly-deals-list','newdevice-deals-list','analysis-table-wrap'];
+  var LISTS=['history-list','admin-history-list','approval-queue-list','urgent-deliveries-list','overdue-deliveries-list','hourly-deals-list','redinfo-deals-list','analysis-table-wrap'];
   var STEPS=['Pending Level 1','Pending Level 2','Pending Level 3'];
   function dotClass(s){
     if(s==='Approved') return 'ok';
