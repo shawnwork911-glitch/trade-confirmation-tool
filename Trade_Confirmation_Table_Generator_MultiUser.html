@@ -1285,7 +1285,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
     <button type="button" id="confirmation-section-urgent" data-confirmation-section="urgent">🔴 Urgent Deliveries<span id="urgent-count-badge"></span></button>
     <button type="button" id="confirmation-section-overdue" data-confirmation-section="overdue">⏰ Overdue<span id="overdue-count-badge"></span></button>
     <button type="button" id="confirmation-section-hourly" data-confirmation-section="hourly">⚡ Hourly Deal<span id="hourly-count-badge"></span></button>
-    <button type="button" id="confirmation-section-redinfo" data-confirmation-section="redinfo">📋 Redemption Info Needed<span id="redinfo-count-badge"></span></button>
+    <button type="button" id="confirmation-section-redinfo" data-confirmation-section="redinfo">📋 Redemption Info Urgent<span id="redinfo-count-badge"></span></button>
     <button type="button" id="confirmation-section-my" data-confirmation-section="my">My Saved Confirmations</button>
     <button type="button" id="confirmation-section-queue" data-confirmation-section="queue">Approval Queue</button>
     <button type="button" id="confirmation-section-all" data-confirmation-section="all">All Confirmations</button>
@@ -1310,8 +1310,8 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
   </div>
 
   <div class="card" id="redinfo-deals-card" style="display:none;">
-    <p class="card-title" id="redinfo-deals-title">📋 Redemption Info Needed</p>
-    <p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px;">Stock-Out (R) deals past Level 1 approval where customer redemption info is not yet ticked as received — closest delivery date first. 🔴 marks delivery within 14 days or already past. Admins see all deals; everyone else sees only their own. Only Admin Level 3 and Super Admin can tick.</p>
+    <p class="card-title" id="redinfo-deals-title">📋 Redemption Info Urgent</p>
+    <p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px;">Stock-Out (R) deals past Level 1 approval with delivery within 14 days (or already past) and customer redemption info not yet ticked as received — closest delivery date first. Admins see all deals; everyone else sees only their own. Only Admin Level 3 and Super Admin can tick.</p>
     <div id="redinfo-deals-list"></div>
   </div>
 
@@ -7914,11 +7914,14 @@ function redInfoBadgeHtml(g){
   const text = st.received
     ? '✅ Redemption info received' + (st.by ? ' by ' + st.by : '') + (st.date ? ', ' + formatStoredDateTime(st.date) : '')
     : (st.due ? '🔴 Follow up: redemption info not received (' + when + ')' : '⏳ Awaiting redemption info');
+  return '<div style="font-size:11px;margin-top:3px;color:' + color + ';">' + escapeHtml(text) + '</div>';
+}
+// The tickbox sits with the row's action buttons (Admin Level 3 / Super Admin).
+function redInfoTickHtml(g){
+  const st = redInfoState(g);
+  if(!st || !canRequestRedemptionRole()) return '';
   const id = escapeHtml(g.rows[0].values[0][MC.dealId] || '');
-  const tick = canRequestRedemptionRole()
-    ? '<label style="display:flex;align-items:center;gap:6px;margin:2px 0 0;font-size:11px;font-weight:normal;text-transform:none;letter-spacing:normal;cursor:pointer;"><input type="checkbox" class="redinfo-cb" data-dealid="' + id + '"' + (st.received ? ' checked' : '') + ' style="width:auto;margin:0;"/> All redemption info received</label>'
-    : '';
-  return '<div style="font-size:11px;margin-top:3px;color:' + color + ';">' + escapeHtml(text) + tick + '</div>';
+  return ' <label style="display:inline-flex;align-items:center;gap:6px;margin:0;padding:4px 10px;border:1px solid var(--border);border-radius:6px;font-size:12px;font-weight:600;text-transform:none;letter-spacing:normal;vertical-align:middle;white-space:nowrap;cursor:pointer;"><input type="checkbox" class="redinfo-cb" data-dealid="' + id + '"' + (st.received ? ' checked' : '') + ' style="width:auto;margin:0;"/> All redemption info received</label>';
 }
 async function setRedemptionInfoReceived(dealId, received){
   if(!canRequestRedemptionRole()) throw new Error('Only an Admin Level 3 or Super Admin can update this.');
@@ -8009,12 +8012,12 @@ function renderUrgentDeliveries(){
     titleId: 'hourly-deals-title', titleText: '⚡ Hourly Deal products', productFlag: 'hourly',
     emptyText: 'No pending Hourly Deals right now.'
   });
-  const redInfoDue = source.filter(g => { const st = redInfoState(g); return st && !st.received && !dealRedemptionConfirmation(g.rows); })
+  const redInfoDue = source.filter(g => { const st = redInfoState(g); return st && st.due; })
     .sort((a,b) => groupEarliestDeliveryEndMs(a) - groupEarliestDeliveryEndMs(b));
   renderDeliveryList({
     groups: redInfoDue, listId: 'redinfo-deals-list', badgeId: 'redinfo-count-badge',
-    titleId: 'redinfo-deals-title', titleText: '📋 Redemption Info Needed',
-    emptyText: 'No deals are waiting for redemption info.'
+    titleId: 'redinfo-deals-title', titleText: '📋 Redemption Info Urgent',
+    emptyText: 'No urgent redemption info right now.'
   });
 }
 function renderDeliveryList(cfg){
@@ -8793,6 +8796,7 @@ function renderHistoryTable(el, groups, opts){
             ' <button type="button" class="secondary history-cancel-decline-btn" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'"'+sourceAttr+' style="padding:4px 10px;font-size:12px;" title="Decline BD\'s request — the deal goes back to its pending level for normal approval.">Decline</button>' : '') +
         (canCancelRequest ? ' <button type="button" class="secondary history-cancel-request-btn" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'"'+sourceAttr+' style="padding:4px 10px;font-size:12px;color:#8a2d1f;border-color:#c1493a;" title="Cancel this deal. A justification is required and the current approval level must confirm before it is cancelled.">Reject deal</button>' : '') +
         (canRequestEdit ? ' <button type="button" class="secondary history-request-edit-btn" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'"'+sourceAttr+' style="padding:4px 10px;font-size:12px;">Request edit</button>' : '') +
+        redInfoTickHtml(g) +
         (canFullEdit ? ' <button type="button" class="secondary history-full-edit-btn" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'"'+sourceAttr+' style="padding:4px 10px;font-size:12px;" title="'+escapeHtml(fullEditTitle)+'">Edit &amp; resend</button>' : '') +
         ((canManageRedemption || canRequestRedemption || canConfirmRedemption || canReturnRedemption)
           ? ' <span class="history-redemption-stack" style="display:inline-flex;flex-direction:column;align-items:stretch;gap:4px;vertical-align:middle;">' +
@@ -19931,10 +19935,12 @@ document.getElementById('redemption-refresh-btn').addEventListener('click', ()=>
     if(!kpiHost) return;
     if(typeof confirmationTypeTab !== 'undefined' && confirmationTypeTab === 'asset' && typeof renderAssetKpis === 'function'){ renderAssetKpis(kpiHost); return; }
     var g=baseGroups(), now=new Date(), ym=now.getFullYear()*12+now.getMonth();
-    var cnt={action:0,urgent:0,overdue:0,p1:0,p2:0,p3:0,appr:0};
+    var isRecs=(typeof confirmationTypeTab === 'undefined' || confirmationTypeTab === 'recs');
+    var cnt={action:0,urgent:0,redinfo:0,overdue:0,p1:0,p2:0,p3:0,appr:0};
     g.forEach(function(x){
       var st=dealGroupStatus(x.rows);
       if(isAdmin && canActOnStatus(st)) cnt.action++;
+      var ri=redInfoState(x); if(ri && ri.due) cnt.redinfo++;
       var u=deliveryUrgency(x);
       if(u){ if(u.days<0) cnt.overdue++; else if(u.days<=URGENCY_RED_DAYS) cnt.urgent++; }
       if(st===STATUS_PENDING_1) cnt.p1++; else if(st===STATUS_PENDING_2) cnt.p2++; else if(st===STATUS_PENDING_3) cnt.p3++;
@@ -19947,8 +19953,10 @@ document.getElementById('redemption-refresh-btn').addEventListener('click', ()=>
     });
     var tiles=[];
     if(isAdmin) tiles.push(['action','Awaiting my action',cnt.action,'accent']);
-    tiles.push(['urgent','Urgent ≤ '+URGENCY_RED_DAYS+' days',cnt.urgent,'bad'],['overdue','Overdue',cnt.overdue,'bad'],
-      ['p1','Pending L1',cnt.p1,'warn'],['p2','Pending L2',cnt.p2,'warn'],['p3','Pending L3',cnt.p3,'warn'],['appr','Approved this month',cnt.appr,'ok']);
+    tiles.push(['urgent','Urgent ≤ '+URGENCY_RED_DAYS+' days',cnt.urgent,'bad']);
+    if(isRecs) tiles.push(['redinfo','Urgent (Redemption info)',cnt.redinfo,'bad']);
+    tiles.push(['overdue','Overdue',cnt.overdue,'bad'],['p1','Pending L1',cnt.p1,'warn'],['p2','Pending L2',cnt.p2,'warn'],['p3','Pending L3',cnt.p3,'warn']);
+    if(!isRecs) tiles.push(['appr','Approved this month',cnt.appr,'ok']);
     kpiHost.innerHTML=tiles.map(function(t){
       return '<button type="button" class="kpi '+t[3]+(t[2]?' has':'')+'" data-kpi="'+t[0]+'"><span class="n">'+t[2]+'</span><span class="l">'+t[1]+'</span></button>';
     }).join('');
@@ -19960,7 +19968,7 @@ document.getElementById('redemption-refresh-btn').addEventListener('click', ()=>
   if(kpiHost) kpiHost.addEventListener('click',function(e){
     var b=e.target.closest('[data-kpi]'); if(!b) return;
     var k=b.getAttribute('data-kpi'), sec, prefix, status='';
-    if(k==='urgent'||k==='overdue'){ setConfirmationSection(k); return; }
+    if(k==='urgent'||k==='overdue'||k==='redinfo'){ setConfirmationSection(k); return; }
     if(k==='returned'){
       // Returned deals are no longer "pending", so they are not in the Approval
       // queue — look in All confirmations (admins) / My saved (everyone else).
