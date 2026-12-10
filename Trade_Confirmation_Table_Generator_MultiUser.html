@@ -6142,7 +6142,7 @@ async function saveConfirmationToHistory(includeBD, dealId, submittedDateIso){
       throw new Error('Product ' + n + ': delivery end date cannot be before the delivery start date.');
     }
     if(isSpotDeliveryWindow(n) && (!spotDeliveryTicked(n) || !spotDeliveryJustification(n))){
-      throw new Error('Product ' + n + ': delivery starts within ' + SPOT_DELIVERY_DAYS + ' days — please tick Spot Delivery and write the justification.');
+      throw new Error('Product ' + n + ': delivery starts within ' + SPOT_DELIVERY_DAYS + ' days — please write the Spot Delivery justification.');
     }
   }
   const flagsAgg = { hourly: flagsPerProduct.some(f => f.hourly), newDevice: flagsPerProduct.some(f => f.newDevice) };
@@ -11373,17 +11373,41 @@ function isSpotDeliveryWindow(n){
   const today = new Date(); today.setHours(0,0,0,0);
   return Math.round((d - today) / 86400000) <= SPOT_DELIVERY_DAYS;
 }
-function spotDeliveryTicked(n){ const c = document.getElementById('t'+n+'-spot-delivery'); return !!(c && c.checked); }
+function spotDeliveryTicked(n){ return isSpotDeliveryWindow(n); } // automatic inside the window
 function spotDeliveryJustification(n){ return String(val('t'+n+'-spot-justification') || '').trim(); }
 function spotDeliveryActive(n){ return isSpotDeliveryWindow(n) && spotDeliveryTicked(n) && !!spotDeliveryJustification(n); }
 function spotDeliveryProductHtml(n){
   return '<div id="t'+n+'-spot-wrap" style="display:none;grid-column:1 / -1;border:1px solid #e8c99a;background:#fdf3e7;border-radius:8px;padding:10px 12px;">' +
     '<label style="display:inline-flex;align-items:center;gap:6px;margin:0 0 6px;font-size:13px;font-weight:600;text-transform:none;letter-spacing:normal;cursor:pointer;">' +
-      '<input type="checkbox" class="spot-delivery-cb" id="t'+n+'-spot-delivery" style="width:auto;margin:0;"/> <span>&#9201; Spot Delivery</span></label>' +
-    '<div style="font-size:12px;color:var(--text-secondary);margin:0 0 6px;">Delivery start date is within '+SPOT_DELIVERY_DAYS+' days. Tick Spot Delivery and write the justification below (both required).</div>' +
+      '<input type="checkbox" class="spot-delivery-cb" id="t'+n+'-spot-delivery" checked disabled style="width:auto;margin:0;"/> <span>&#9201; Spot Delivery</span></label>' +
+    '<div style="font-size:12px;color:var(--text-secondary);margin:0 0 6px;">Delivery start date is within '+SPOT_DELIVERY_DAYS+' days, so Spot Delivery is ticked automatically. Write the justification below (required).</div>' +
     '<textarea id="t'+n+'-spot-justification" placeholder="Spot Delivery justification (required)"></textarea>' +
   '</div>';
 }
+// ---- Spot Delivery on "Edit & resend" ----
+// Shown only when the Delivery Start Date is CHANGED to within the window.
+function fullEditSpotNeeded(idp){
+  const el = document.getElementById(idp+'dstart');
+  if(!el || !el.value || el.value === el.defaultValue) return false;
+  const p = el.value.split('-');
+  const d = new Date(+p[0], +p[1]-1, +p[2]);
+  const today = new Date(); today.setHours(0,0,0,0);
+  return Math.round((d - today) / 86400000) <= SPOT_DELIVERY_DAYS;
+}
+function fullEditSpotHtml(idp){
+  return '<div id="'+idp+'spot-wrap" style="display:none;grid-column:1 / -1;border:1px solid #e8c99a;background:#fdf3e7;color:#7a3b12;border-radius:8px;padding:10px 12px;">' +
+    '<label style="display:inline-flex;align-items:center;gap:6px;margin:0 0 6px;font-size:13px;font-weight:600;text-transform:none;letter-spacing:normal;cursor:pointer;color:inherit;">' +
+      '<input type="checkbox" id="'+idp+'spot-delivery" checked disabled style="width:auto;margin:0;"/> <span>&#9201; Spot Delivery</span></label>' +
+    '<div style="font-size:12px;margin:0 0 6px;">The new delivery start date is within '+SPOT_DELIVERY_DAYS+' days, so Spot Delivery is ticked automatically. Write the justification below (required).</div>' +
+    '<textarea id="'+idp+'spot-justification" placeholder="Spot Delivery justification (required)"></textarea>' +
+  '</div>';
+}
+['input','change'].forEach(type => document.addEventListener(type, e => {
+  const m = /^(fe-t\d+-)dstart$/.exec((e.target && e.target.id) || '');
+  if(!m) return;
+  const wrap = document.getElementById(m[1]+'spot-wrap');
+  if(wrap) wrap.style.display = fullEditSpotNeeded(m[1]) ? 'block' : 'none';
+}));
 function todayIsoLocal(){
   const d = new Date();
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -14470,6 +14494,7 @@ function fullEditFormHtml(dealId, sortedGroup){
       recapEditFieldHtml('Payment term', '<input type="text" id="'+idp+'payterm" value="'+escapeHtml(v[MC.paymentTerm]||'')+'"/>')+
       recapEditFieldHtml('Delivery start date', '<input type="date" id="'+idp+'dstart" value="'+escapeHtml(toDateInputValue(v[MC.deliveryStart]))+'"/>')+
       recapEditFieldHtml('Delivery end date', '<input type="date" id="'+idp+'dend" value="'+escapeHtml(toDateInputValue(v[MC.deliveryEnd]))+'"/>')+
+      fullEditSpotHtml(idp)+
       (isCC ? recapEditFieldHtml('Prepayment', '<textarea id="'+idp+'prepayment">'+escapeHtml(v[MC.prepayment]||'')+'</textarea>') : recapEditFieldHtml('COD (if applicable)', recapCodHtml(idp, v[MC.cod])))+
       (isCC ? '' : '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Product flags', dealFlagsCheckboxesHtml(idp, v.__flags))+'</div>')+
       recapEditFieldHtml('Special remarks', '<textarea id="'+idp+'remarks">'+escapeHtml(v[MC.specialReq]||'')+'</textarea>')+
@@ -14768,6 +14793,17 @@ async function saveFullEditAndResubmit(dealId, sortedGroup){
 
       const remarksRaw = rv(idp+'remarks');
       values[MC.specialReq] = (!remarksRaw || remarksRaw.toUpperCase() === 'NA') ? 'N/A' : remarksRaw;
+
+      // Start date moved to within the spot window -> compulsory justification,
+      // recorded in Special remarks the same way the new-deal form does it.
+      if(fullEditSpotNeeded(idp)){
+        const spotWhy = String(rv(idp+'spot-justification') || '').replace(/\s+/g,' ').trim();
+        if(!spotWhy){
+          throw new Error('Product ' + i + ': delivery starts within ' + SPOT_DELIVERY_DAYS + ' days — please write the Spot Delivery justification.');
+        }
+        const base = String(values[MC.specialReq]).replace(/^Spot Delivery:.*?(\s\|\s|$)/, '').trim();
+        values[MC.specialReq] = 'Spot Delivery: ' + spotWhy + (!base || base === 'N/A' ? '' : ' | ' + base);
+      }
 
       // BD source matching (see fullEditBdMatchingSectionHtml) — a product
       // can have more than one "+ Source" block, so Buyer/Seller, No of
