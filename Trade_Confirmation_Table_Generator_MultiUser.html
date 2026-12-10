@@ -7715,9 +7715,16 @@ const CONFIRMATION_FILTER_OPTS = {
 // Pseudo filter value: matches every Reverted - Level 1/2/3 status at once
 // (used by the "Returned to submitter" tile and its dropdown option).
 const STATUS_FILTER_RETURNED = '__returned__';
+const PENDING_LEVEL_GROUPS = {
+  [STATUS_PENDING_1]: [STATUS_PENDING_1, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CANCEL_1],
+  [STATUS_PENDING_2]: [STATUS_PENDING_2, STATUS_PENDING_CANCEL_2],
+  [STATUS_PENDING_3]: [STATUS_PENDING_3, STATUS_PENDING_CHANGE_3]
+};
 function statusMatchesFilter(status, filter){
   if(!filter) return true;
   if(filter === STATUS_FILTER_RETURNED) return !!REVERT_STATUS_INFO[status];
+  // "Pending Level n" also covers change / cancel requests waiting at that level.
+  if(PENDING_LEVEL_GROUPS[filter]) return PENDING_LEVEL_GROUPS[filter].includes(status);
   return status === filter;
 }
 const ALL_CONFIRMATION_STATUSES = [STATUS_PENDING_1, STATUS_REVERTED_1, STATUS_PENDING_2, STATUS_REVERTED_2, STATUS_PENDING_3, STATUS_REVERTED_3, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CHANGE_3, STATUS_PENDING_CANCEL_1, STATUS_PENDING_CANCEL_2, STATUS_APPROVED, STATUS_REJECTED];
@@ -20007,7 +20014,7 @@ document.getElementById('redemption-refresh-btn').addEventListener('click', ()=>
       var ri=redInfoState(x); if(ri && ri.due) cnt.redinfo++;
       var u=deliveryUrgency(x);
       if(u){ if(u.days<0) cnt.overdue++; else if(u.days<=URGENCY_RED_DAYS) cnt.urgent++; }
-      if(st===STATUS_PENDING_1) cnt.p1++; else if(st===STATUS_PENDING_2) cnt.p2++; else if(st===STATUS_PENDING_3) cnt.p3++;
+      if(statusMatchesFilter(st,STATUS_PENDING_1)) cnt.p1++; else if(statusMatchesFilter(st,STATUS_PENDING_2)) cnt.p2++; else if(statusMatchesFilter(st,STATUS_PENDING_3)) cnt.p3++;
       if(st===STATUS_APPROVED){
         var d=String(x.rows[0].values[0][MC.approvedDate3]||'').trim(), t=null;
         var m=d.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
