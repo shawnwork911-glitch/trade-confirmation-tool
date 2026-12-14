@@ -1321,6 +1321,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
       <input type="text" id="history-filter-search" placeholder="Search Deal / Asset ID or Counterparty…">
       <select id="history-filter-type" style="display:none;" aria-hidden="true" tabindex="-1"><option value="recs" selected>RECs</option><option value="carboncredit">Carbon Credit</option><option value="asset">Asset</option></select>
       <select id="history-filter-status"></select>
+      <select id="history-filter-scope" title="Show all your deals, only deals you are tagged on, or only your own deals"><option value="">All my deals</option><option value="tagged">Tagged to me (not my own)</option><option value="own">My own deals only</option></select>
       <select id="history-filter-order"><option value="">All order types</option><option value="Stock-In (T)">Stock-In (T)</option><option value="Stock-Out (T)">Stock-Out (T)</option><option value="Stock-Out (R)">Stock-Out (R)</option><option value="Stock-In (R)">Stock-In (R)</option></select>
       <select id="history-filter-tech"><option value="">All technologies</option></select>
       <span class="confirmation-filter-daterange">
@@ -7951,8 +7952,18 @@ function applyConfirmationFilter(key, listElId, searchElId, statusElId, typeElId
   const deliveryFromDate = deliveryFromStr ? parseStoredDateToDate(deliveryFromStr) : null;
   const deliveryToDate = deliveryToStr ? parseStoredDateToDate(deliveryToStr) : null;
   const full = historyGroupsCache[key] || [];
-  const hasFilter = search || status || type || orderType || tech || deliveryFromStr || deliveryToStr;
-  const filtered = hasFilter ? full.filter(g=>confirmationGroupMatchesFilter(g, search, status, type, orderType, deliveryFromDate, deliveryToDate, tech)) : full;
+  // "My saved confirmations" only: Tagged to me (view-only deals where I am a
+  // tagged BD but NOT the submitter / BD in-charge) vs. my own deals.
+  const scopeEl = key === 'mine' ? document.getElementById('history-filter-scope') : null;
+  const scope = (scopeEl && scopeEl.value) || '';
+  const myEmailLower = ((currentAccount && currentAccount.username) || '').toLowerCase();
+  const scopeMatches = g=>{
+    const v = g.rows[0].values[0];
+    const isOwn = isDealOwnerEmail(myEmailLower, v[MC.salesPic], v[MC.submittedBy]);
+    return scope === 'tagged' ? (!isOwn && isTaggedBdViewer(myEmailLower, g.rows)) : isOwn;
+  };
+  const hasFilter = search || status || type || orderType || tech || deliveryFromStr || deliveryToStr || scope;
+  const filtered = hasFilter ? full.filter(g=>(!scope || scopeMatches(g)) && confirmationGroupMatchesFilter(g, search, status, type, orderType, deliveryFromDate, deliveryToDate, tech)) : full;
   const opts = Object.assign({}, CONFIRMATION_FILTER_OPTS[key]);
   if(hasFilter) opts.emptyText = 'No confirmations match your filter.';
   // Passed through so the Delivery End Date cell only lists the date(s)
@@ -7974,7 +7985,8 @@ function wireConfirmationFilterBar(key, listElId, searchElId, statusElId, typeEl
   const toEl = document.getElementById(deliveryToElId);
   if(searchEl && !searchEl.dataset.wired){ searchEl.addEventListener('input', run); searchEl.dataset.wired = '1'; }
   const techEl = document.getElementById(String(orderTypeElId).replace(/order$/, 'tech'));
-  [statusEl,typeEl,orderTypeEl,techEl].forEach(el=>{ if(el && !el.dataset.wired){ el.addEventListener('change', run); el.dataset.wired = '1'; } });
+  const scopeEl = key === 'mine' ? document.getElementById('history-filter-scope') : null;
+  [statusEl,typeEl,orderTypeEl,techEl,scopeEl].forEach(el=>{ if(el && !el.dataset.wired){ el.addEventListener('change', run); el.dataset.wired = '1'; } });
   [fromEl,toEl].forEach(el=>{ if(el && !el.dataset.wired){ el.addEventListener('change', run); el.addEventListener('input', run); el.dataset.wired = '1'; } });
 }
 // Pinned card at the very top of the Confirmations tab: every pending deal
