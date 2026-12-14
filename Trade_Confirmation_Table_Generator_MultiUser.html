@@ -1550,7 +1550,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
 
 <div id="revert-modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(43,42,40,.45);z-index:1100;align-items:center;justify-content:center;padding:16px;">
   <div style="width:100%;max-width:420px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px 24px;display:flex;flex-direction:column;gap:10px;">
-    <h2 style="margin:0;font-size:16px;">Revert to submitter — <span id="revert-modal-dealid"></span></h2>
+    <h2 style="margin:0;font-size:16px;"><span id="revert-modal-title">Revert to submitter</span> — <span id="revert-modal-dealid"></span></h2>
     <p id="revert-modal-intro" style="margin:0;font-size:13px;color:var(--text-secondary);">Instead of rejecting this outright you can send it back to whoever submitted it. This comment tells them what to amend — they'll be able to edit the details from "My saved confirmations" and resubmit for approval.</p>
     <label style="margin:4px 0 0;">Comment (required)</label>
     <textarea id="revert-comment" placeholder="e.g. Please confirm the Volume (RECs) with the buyer before resubmitting." style="min-height:90px;"></textarea>
@@ -1593,7 +1593,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
 
 <div id="asset-revert-modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(43,42,40,.45);z-index:1100;align-items:center;justify-content:center;padding:16px;">
   <div style="width:100%;max-width:420px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px 24px;display:flex;flex-direction:column;gap:10px;">
-    <h2 style="margin:0;font-size:16px;">Revert to submitter — <span id="asset-revert-modal-id"></span></h2>
+    <h2 style="margin:0;font-size:16px;"><span id="asset-revert-modal-title">Revert to submitter</span> — <span id="asset-revert-modal-id"></span></h2>
     <p id="asset-revert-modal-intro" style="margin:0;font-size:13px;color:var(--text-secondary);"></p>
     <label style="margin:4px 0 0;">Comment (required)</label>
     <textarea id="asset-revert-comment" placeholder="e.g. Please confirm the device capacity with the owner before resubmitting." style="min-height:90px;"></textarea>
@@ -6606,6 +6606,45 @@ async function revertDeal(dealId, comment){
   await notifySubmitter(revertedStatus, dealId, chosenBdEmail(matching[0].values[0]), trimmedComment);
   await loadHistory();
 }
+/* Editing a revert comment after the fact. While a deal sits at Reverted -
+   Level N, the approver at that level (or a Super Admin) can reword the
+   comment they left — e.g. to add something they forgot, or fix a typo —
+   until the submitter resubmits (resubmitting clears the comment). The
+   previous wording is never lost: every edit appends an entry (who, when,
+   before -> after) to the deal's Edit Change Summary audit trail, and the
+   submitter is emailed the updated comment. Same function serves RECs and
+   Carbon Credit (dealLogTableName()); Asset has its own copy below. */
+function canEditRevertComment(status){
+  const info = REVERT_STATUS_INFO[status];
+  if(!info) return false;
+  return currentUserRole === 'superadmin' || currentUserRole === 'admin' + info.level;
+}
+async function editRevertComment(dealId, comment){
+  if(!dealId) return;
+  const trimmedComment = (comment||'').trim();
+  if(!trimmedComment) throw new Error('A comment is required so the submitter knows what to amend.');
+  await ensureFreshWorkbookSession();
+  const rows = await getCanonicalTableRows(dealLogTableName());
+  const matching = rows.filter(r => String(r.values[0][MC.dealId] || '').trim() === dealId);
+  if(!matching.length) return;
+  const currentStatus = matching[0].values[0][MC.status];
+  const info = REVERT_STATUS_INFO[currentStatus];
+  if(!info) throw new Error('This deal is no longer returned to the submitter (current status: ' + (currentStatus || 'Unknown') + ') — its comment can\'t be edited any more. Please refresh the page.');
+  if(!canEditRevertComment(currentStatus)) throw new Error('Only Admin Level ' + info.level + ' (or a Super Admin) can edit this comment.');
+  const oldComment = String(matching[0].values[0][MC.rejectReason] || '').trim();
+  if(oldComment === trimmedComment) throw new Error('The comment is unchanged.');
+  for(const r of matching){
+    const values = cloneRowValues(r.values[0]);
+    values[MC.rejectReason] = trimmedComment;
+    await updateCanonicalTableRow(dealLogTableName(), r.index, values);
+  }
+  const entry = 'Admin Level ' + info.level + ' revert comment edited on ' + auditTimestampLabel() + ' by ' + (currentAccount.username || 'unknown') +
+    '\nBefore: ' + (oldComment || '(blank)') + '\nAfter: ' + trimmedComment;
+  await appendDealAuditEntry(dealId, entry);
+  try{ await notifySubmitter(currentStatus, dealId, chosenBdEmail(matching[0].values[0]), trimmedComment); }
+  catch(err){ console.error('Revert comment update notification failed', err); }
+  await loadHistory();
+}
 /* ---- BD cancellation request (Pending Level 1 or Pending Level 2) ----
    See the STATUS_PENDING_CANCEL_1/2 comment near the status constants.
    CANCEL_STAGE describes each of the two stages BD can reject from:
@@ -8879,6 +8918,7 @@ function renderHistoryTable(el, groups, opts){
         '<div style="background:#fdf3e7;border:1px solid #e8c99a;color:#8a6d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
         '<strong>Returned by Admin Level '+rowRevertInfo.level+(v[MC.rejectedBy]?(' — '+escapeHtml(v[MC.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[MC.rejectReason]) +
         (isDealOwner ? ' <em>Use “Edit &amp; resend” below to make the change and resubmit — it goes straight back to Pending '+rowRevertInfo.resubmitTo+'.</em>' : '') +
+        (canEditRevertComment(status) ? ' <button type="button" class="secondary history-edit-revert-comment-btn" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'"'+sourceAttr+' style="padding:2px 8px;font-size:11px;margin-left:6px;" title="Reword this comment — the old wording is kept in the edit history.">Edit comment</button>' : '') +
         '</div></td></tr>';
     }
     // A resolved change request's rejection note — status is back to
@@ -9332,8 +9372,10 @@ document.getElementById('reject-modal-submit').addEventListener('click', async (
   }
 });
 let revertModalDealId = null;
-function openRevertModal(dealId){
+let revertModalEditing = false;
+function openRevertModal(dealId, editing){
   revertModalDealId = dealId;
+  revertModalEditing = !!editing;
   document.getElementById('revert-modal-dealid').textContent = friendlyDealId(dealId);
   document.getElementById('revert-comment').value = '';
   document.getElementById('revert-modal-error').style.display = 'none';
@@ -9355,6 +9397,13 @@ function openRevertModal(dealId){
   } else {
     introEl.textContent = 'Instead of rejecting this outright you can send it back to whoever submitted it. This comment tells them what to amend — they\'ll be able to edit the details from "My saved confirmations" and resubmit for approval.';
   }
+  document.getElementById('revert-modal-title').textContent = revertModalEditing ? 'Edit revert comment' : 'Revert to submitter';
+  document.getElementById('revert-modal-submit').textContent = revertModalEditing ? 'Save comment' : 'Revert to submitter';
+  if(revertModalEditing){
+    const cur = group.length ? String(group[0].values[0][MC.rejectReason] || '') : '';
+    introEl.textContent = 'Update the comment the submitter will see. The previous wording is kept in the deal\'s edit history (audit trail) and the submitter is emailed the updated comment.';
+    document.getElementById('revert-comment').value = cur;
+  }
   document.getElementById('revert-modal-overlay').style.display = 'flex';
   document.getElementById('revert-comment').focus();
 }
@@ -9374,7 +9423,8 @@ document.getElementById('revert-modal-submit').addEventListener('click', async (
   errEl.style.display = 'none';
   btn.disabled = true;
   try{
-    await revertDeal(dealId, comment);
+    if(revertModalEditing) await editRevertComment(dealId, comment);
+    else await revertDeal(dealId, comment);
     closeRevertModal();
   }catch(err){
     errEl.textContent = err.message;
@@ -10693,6 +10743,12 @@ document.addEventListener('click', (e)=>{
   if(cancelDeclineBtn){
     setActiveDealLogTable(cancelDeclineBtn.getAttribute('data-logtable'));
     openCancelModal(cancelDeclineBtn.getAttribute('data-dealid'), 'decline');
+    return;
+  }
+  const editRevertCommentBtn = e.target.closest('.history-edit-revert-comment-btn');
+  if(editRevertCommentBtn){
+    setActiveDealLogTable(editRevertCommentBtn.getAttribute('data-logtable'));
+    openRevertModal(editRevertCommentBtn.getAttribute('data-dealid'), true);
     return;
   }
   const revertBtn = e.target.closest('.history-revert-btn');
@@ -18173,9 +18229,13 @@ const ASSET_REVERT_TO_STATUS = {
   [STATUS_PENDING_3]: STATUS_REVERTED_3
 };
 // Where "Edit & resend" lands. Pending Level 1 is editable too (nothing
-// has approved it yet), and saving keeps it at Pending Level 1.
+// has approved it yet), and saving keeps it at Pending Level 1. Pending
+// Level 2 (Level 1 has approved, Level 2 hasn't acted yet) is editable like
+// RECs / Carbon Credit — a full reset: it goes back through Pending Level 1
+// and every approval stamp / Level 2 agreement file is cleared.
 const ASSET_RESUBMIT_TO_STATUS = {
   [STATUS_PENDING_1]: STATUS_PENDING_1,
+  [STATUS_PENDING_2]: STATUS_PENDING_1,
   [STATUS_REVERTED_1]: STATUS_PENDING_1,
   [STATUS_REVERTED_2]: STATUS_PENDING_2,
   [STATUS_REVERTED_3]: STATUS_PENDING_3
@@ -18397,19 +18457,72 @@ async function revertAssetDeal(assetId, comment){
   await notifySubmitterAsset(revertedStatus, assetId, bdInChargeEmail(matching[0].values[0][mc.bdInCharge]) || matching[0].values[0][mc.submittedBy], trimmedComment);
 }
 
+// Edit a revert comment after the fact (see editRevertComment for the RECs /
+// Carbon Credit version). The old wording goes into the Edit history
+// (audit trail) kept in the first row's Description column.
+async function editAssetRevertComment(assetId, comment){
+  const trimmedComment = (comment || '').trim();
+  if(!trimmedComment) throw new Error('A comment is required so the submitter knows what to amend.');
+  await ensureFreshAssetWorkbookSession();
+  const group = await findAssetRowGroupLive(assetId);
+  if(!group) throw new Error('This asset agreement could not be found any more — please refresh the page.');
+  const { tableName, mc, rows: matching } = group;
+  const currentStatus = matching[0].values[0][mc.status];
+  const info = REVERT_STATUS_INFO[currentStatus];
+  if(!info) throw new Error('This asset agreement is no longer returned to the submitter (current status: ' + (currentStatus || 'Unknown') + ') — its comment can\'t be edited any more. Please refresh the page.');
+  if(!canEditRevertComment(currentStatus)) throw new Error('Only Admin Level ' + info.level + ' (or a Super Admin) can edit this comment.');
+  const oldComment = String(matching[0].values[0][mc.rejectReason] || '').trim();
+  if(oldComment === trimmedComment) throw new Error('The comment is unchanged.');
+  const entry = 'Admin Level ' + info.level + ' revert comment edited on ' + auditTimestampLabel() + ' by ' + (currentAccount.username || 'unknown') +
+    '\nBefore: ' + (oldComment || '(blank)') + '\nAfter: ' + trimmedComment;
+  for(let i = 0; i < matching.length; i++){
+    const values = cloneRowValues(matching[i].values[0]);
+    values[mc.rejectReason] = trimmedComment;
+    if(i === 0){
+      const prior = String(values[mc.description] || '').trim();
+      let history = prior ? prior + '\n\n---\n\n' + entry : entry;
+      if(history.length > EDIT_HISTORY_MAX_CHARS) history = trimEditHistoryToFit(history, EDIT_HISTORY_MAX_CHARS);
+      values[mc.description] = history;
+    }
+    await updateTableRow(tableName, matching[i].index, values);
+  }
+  await loadAllAssetLogTables();
+  refreshAssetQueueAndHistoryUi();
+  try{ await notifySubmitterAsset(currentStatus, assetId, bdInChargeEmail(matching[0].values[0][mc.bdInCharge]) || matching[0].values[0][mc.submittedBy], trimmedComment); }
+  catch(err){ console.error('Asset revert comment update notification failed', err); }
+}
+
 /* ---- "Edit & resend" after a Revert ---- */
 function syncAssetResubmitUi(){
   const banner = document.getElementById('asset-resubmit-banner');
   const saveBtn = document.getElementById('asset-save-btn');
   const ctx = assetResubmitCtx;
-  if(saveBtn) saveBtn.textContent = ctx ? 'Resubmit for approval' : 'Save agreement';
+  if(saveBtn) saveBtn.textContent = ctx ? (ctx.mode === 'change' ? 'Submit change for Level 3 approval' : 'Resubmit for approval') : 'Save agreement';
   if(!banner) return;
   if(!ctx){ banner.style.display = 'none'; banner.innerHTML = ''; return; }
   const info = REVERT_STATUS_INFO[ctx.status];
   const prevReason = (document.getElementById('asset-resubmit-justification') || {}).value || ctx.justification || '';
+  if(ctx.mode === 'change'){
+    banner.innerHTML =
+      '<div><strong>Requesting a change to Asset ID ' + escapeHtml(ctx.assetId) + '</strong> — currently ' + escapeHtml(ctx.status) +
+      '. You can change any detail below.</div>' +
+      '<div style="margin-top:4px;">The agreement stays exactly as it is now until Admin Level 3 approves the change. If Level 3 rejects it, nothing changes.' +
+      (ctx.status === STATUS_PENDING_3 ? ' Once approved it goes back to Pending Level 3 for the normal Level 3 sign-off.' : ' Once approved the new details replace the current ones and a new entry is added to the Asset Approval Record List.') + '</div>' +
+      (ctx.partial ? '<div style="margin-top:4px;">This agreement was saved before form copies were kept, so the details and devices were rebuilt from the saved record — please re-check <strong>Pricing &amp; Fees</strong> before submitting.</div>' : '') +
+      '<div style="margin-top:8px;"><label for="asset-resubmit-justification" style="font-weight:600;margin:0 0 4px;display:block;">Reason for this change (required — saved in the edit history and sent to Level 3)</label>' +
+        '<textarea id="asset-resubmit-justification" rows="2" style="width:100%;" placeholder="e.g. Updated capacity and price per the amended agreement"></textarea></div>' +
+      '<div style="margin-top:6px;">Make the change, press <strong>Generate table</strong>, then <strong>Submit change for Level 3 approval</strong>. ' +
+      '<button type="button" class="secondary" id="asset-resubmit-cancel" style="padding:3px 10px;font-size:12px;margin-left:6px;">Cancel edit</button></div>';
+    banner.style.display = 'block';
+    const jEl2 = document.getElementById('asset-resubmit-justification');
+    if(jEl2){ jEl2.value = prevReason; jEl2.addEventListener('input', ()=>{ if(assetResubmitCtx) assetResubmitCtx.justification = jEl2.value; }); }
+    return;
+  }
   const whoText = info
     ? ' — returned by Admin Level ' + escapeHtml(String(info.level)) + (ctx.by ? ' (' + escapeHtml(ctx.by) + ')' : '') + '.'
-    : ' — still waiting on Admin Level 1, so you can correct it before anyone approves it.';
+    : (ctx.status === STATUS_PENDING_2
+      ? ' — Admin Level 1 has approved it but Level 2 hasn\'t acted yet, so you can still correct it. Resubmitting sends it back through Level 1 approval again.'
+      : ' — still waiting on Admin Level 1, so you can correct it before anyone approves it.');
   const goesTo = info ? info.resubmitTo : 'Level 1';
   banner.innerHTML =
     '<div><strong>Editing ' + escapeHtml(isPendingAssetId(ctx.assetId) ? (info ? 'your reverted asset agreement' : 'your submitted asset agreement') : 'Asset ID ' + ctx.assetId) +
@@ -18501,11 +18614,15 @@ function applyAssetRowsToForm(group){
   }
   applyAssetDraftData({ state:{ agreementType: group.type, yearCount: 1, productCount: rows.length }, allValues });
 }
-async function openAssetForResubmit(assetId){
+async function openAssetForResubmit(assetId, mode){
   const group = findAssetRowGroupInCache(assetId);
   if(!group){ alert('This asset agreement could not be found — please refresh the page.'); return; }
   const status = assetGroupStatus(group);
-  if(!ASSET_RESUBMIT_TO_STATUS[status]){ alert('Only an asset agreement that is still Pending Level 1, or was reverted to you, can be edited and resent.'); return; }
+  const isChange = mode === 'change';
+  if(isChange){
+    if(status !== STATUS_APPROVED && status !== STATUS_PENDING_3){ alert('A change can only be requested once the agreement is at Pending Level 3 or Approved.'); return; }
+  }else
+  if(!ASSET_RESUBMIT_TO_STATUS[status]){ alert('Only an asset agreement that is still Pending Level 1 or Level 2, or was reverted to you, can be edited and resent.'); return; }
   const me = (currentAccount && currentAccount.username || '').toLowerCase();
   if(!isAdmin && !isAssetOwnerEmail(me, group)){ alert('Only the submitter or BD in-charge can edit this asset agreement.'); return; }
   // Flush the person's own in-progress Asset draft first — it is restored
@@ -18518,7 +18635,7 @@ async function openAssetForResubmit(assetId){
   setAssetDraftStatus('Opening ' + friendlyAssetId(assetId) + '…');
   const snap = await loadAssetSubmissionSnapshot(v[mc.rowUid]);
   setActiveTab('asset');
-  assetResubmitCtx = { assetId, type: group.type, status, comment: v[mc.rejectReason] || '', by: v[mc.rejectedBy] || '', partial: !snap };
+  assetResubmitCtx = { assetId, type: group.type, status, mode: isChange ? 'change' : 'edit', comment: isChange ? '' : (v[mc.rejectReason] || ''), by: isChange ? '' : (v[mc.rejectedBy] || ''), partial: !snap };
   if(snap) applyAssetDraftData(Object.assign({}, snap, { assetId, submittedDate: v[mc.submittedDate] || null }));
   else applyAssetRowsToForm(group);
   // The table is the source of truth for the tag (older snapshots predate it).
@@ -18604,6 +18721,7 @@ function buildAssetEditDiff(live, built, oldId, newId){
 async function resubmitAssetDeal(){
   const ctx = assetResubmitCtx;
   if(!ctx) return;
+  if(ctx.mode === 'change') return requestAssetChange();
   const justification = ((document.getElementById('asset-resubmit-justification') || {}).value || ctx.justification || '').trim();
   if(!justification){
     const jEl = document.getElementById('asset-resubmit-justification');
@@ -18658,7 +18776,7 @@ async function resubmitAssetDeal(){
   const oldTagTxt = parseTagBdList(oldTagBd).join(', '), newTagTxt = parseTagBdList(built.tagBdValue).join(', ');
   const tagDiffLine = oldTagTxt !== newTagTxt ? 'Tag BD in-charge: ' + (oldTagTxt || '(none)') + ' → ' + (newTagTxt || '(none)') : '';
   const fieldDiff = [buildAssetEditDiff(live, built, ctx.assetId, newId), tagDiffLine].filter(Boolean).join('\n');
-  const roundLabel = (info ? 'Edit after Admin Level ' + info.level + ' sent this back, on ' : 'Edit before Level 1 approval, on ') +
+  const roundLabel = (info ? 'Edit after Admin Level ' + info.level + ' sent this back, on ' : (liveStatus === STATUS_PENDING_2 ? 'Edit while pending Level 2 (resent to Level 1), on ' : 'Edit before Level 1 approval, on ')) +
     auditTimestampLabel() + ' by ' + (currentAccount.username || 'unknown');
   const entry = roundLabel +
     (info && oldV[omc.rejectReason] ? '\nAdmin Level ' + info.level + '’s comment: ' + oldV[omc.rejectReason] : '') +
@@ -18689,6 +18807,234 @@ async function resubmitAssetDeal(){
     try{ await notifyTaggedBdsAsset(newId, built.remarks, newlyTagged, currentAccount.username, built.rows[0][nmc.bdInCharge]); }
     catch(err){ console.error('Asset tag BD notification failed', err); }
   }
+}
+
+/* ---- "Request edit" for Asset agreements at Pending Level 3 / Approved ----
+   Same idea as RECs / Carbon Credit "Request edit": the live agreement is
+   left untouched while the requested change waits for Admin Level 3
+   (Status "Pending Change - Level 3"); Approve applies it, Reject discards
+   it and puts the agreement back where it was. Unlike RECs (which can only
+   change Registry/Tech/Volume/BD matching this way), EVERY detail on the
+   Asset form can be changed — company, agreement, devices, pricing & fees,
+   broker, tag BD, even the agreement type. The Level 3 company details
+   (registration number, address, bank, ...) are Level 3's own fields and are
+   carried over untouched.
+   The proposed new rows are kept in AssetTradeDealDrafts (key
+   "PENDINGCHANGE::<first device Row Uid>::<n>", JSON split into <=30k-char
+   chunks to fit Excel's cell limit) until Level 3 decides; the request text
+   (reason + field diff) is shown on the live row meanwhile (Rejected By /
+   Rejected Date / Reject Reason columns, same reuse as RECs' pending change). */
+const ASSET_CHANGE_PREFIX = 'PENDINGCHANGE::';
+const ASSET_CHANGE_CHUNK = 30000;
+async function loadAssetPendingChangeRows(rowUid){
+  const base = ASSET_CHANGE_PREFIX + rowUid + '::';
+  const rows = await getTableRows(ASSET_DRAFT_TABLE_NAME);
+  return rows.filter(r => String(r.values[0][ASSET_DC.username] || '').indexOf(base) === 0)
+    .map(r => ({ index: r.index, n: parseInt(String(r.values[0][ASSET_DC.username]).slice(base.length), 10) || 0, text: String(r.values[0][ASSET_DC.draftJson] || '') }))
+    .sort((a,b)=> a.n - b.n);
+}
+async function deleteAssetPendingChange(rowUid){
+  if(!rowUid) return;
+  const found = await loadAssetPendingChangeRows(rowUid);
+  const idxs = found.map(f => f.index).sort((a,b)=> b - a);
+  for(const ix of idxs) await deleteTableRow(ASSET_DRAFT_TABLE_NAME, ix);
+}
+async function saveAssetPendingChange(rowUid, payload){
+  if(!rowUid) throw new Error('This agreement has no Row Uid, so the change cannot be staged.');
+  await deleteAssetPendingChange(rowUid);
+  const json = JSON.stringify(payload);
+  const nowIso = new Date().toISOString();
+  const out = [];
+  for(let i = 0, n = 0; i < json.length; i += ASSET_CHANGE_CHUNK, n++){
+    out.push([ASSET_CHANGE_PREFIX + rowUid + '::' + n, json.slice(i, i + ASSET_CHANGE_CHUNK), nowIso]);
+  }
+  await addTableRows(ASSET_DRAFT_TABLE_NAME, out);
+}
+async function loadAssetPendingChange(rowUid){
+  if(!rowUid) return null;
+  const found = await loadAssetPendingChangeRows(rowUid);
+  if(!found.length) return null;
+  try{ return JSON.parse(found.map(f => f.text).join('')); }
+  catch(err){ console.error('Staged Asset change is unreadable', err); return null; }
+}
+function appendAssetHistory(prior, entry){
+  const p = String(prior || '').trim();
+  let h = p ? p + '\n\n---\n\n' + entry : entry;
+  if(h.length > EDIT_HISTORY_MAX_CHARS) h = trimEditHistoryToFit(h, EDIT_HISTORY_MAX_CHARS);
+  return h;
+}
+// Submitter side: stage the form's new values and queue them for Level 3.
+async function requestAssetChange(){
+  const ctx = assetResubmitCtx;
+  if(!ctx) return;
+  const justification = ((document.getElementById('asset-resubmit-justification') || {}).value || ctx.justification || '').trim();
+  if(!justification){
+    const jEl = document.getElementById('asset-resubmit-justification');
+    if(jEl){ jEl.focus(); jEl.scrollIntoView({ block:'center' }); }
+    throw new Error('Please enter the reason for this change (top of the Asset form) — it\'s saved in the edit history and sent to Level 3.');
+  }
+  const missing = window.assetValidateForm ? window.assetValidateForm() : [];
+  if(missing && missing.length) throw new Error('Please fill in all required fields before submitting (see the highlighted fields above).');
+  await ensureFreshAssetWorkbookSession();
+  const live = await findAssetRowGroupLive(ctx.assetId);
+  if(!live) throw new Error('This asset agreement could not be found any more — it may have been changed by someone else. Please refresh the page.');
+  const oldV = live.rows[0].values[0], omc = live.mc;
+  const liveStatus = oldV[omc.status];
+  if(liveStatus !== STATUS_APPROVED && liveStatus !== STATUS_PENDING_3){
+    throw new Error('A change can only be requested at Pending Level 3 or Approved (current status: ' + (liveStatus || 'Unknown') + '). Please refresh the page.');
+  }
+  const me = (currentAccount && currentAccount.username || '').toLowerCase();
+  if(!isAdmin && !isAssetOwnerEmail(me, live)) throw new Error('Only the submitter or BD in-charge can request a change to this asset agreement.');
+  const state = window.assetGetState ? window.assetGetState() : { agreementType: live.type, productCount: live.rows.length };
+  let newId = ctx.assetId;
+  if(!isPendingAssetId(newId)){
+    const num = assetIdRunningNumber(newId);
+    if(num) newId = 'A' + (ASSET_ID_TYPE_CODE[state.agreementType] || '') + num + '-' + String(parseInt(state.productCount, 10) || 1).padStart(3, '0');
+  }
+  const nowIso = new Date().toISOString();
+  const built = await buildAssetRowsFromForm(newId, nowIso);
+  const nmc = built.mc;
+  built.rows.forEach((row, idx)=>{
+    row[nmc.submittedBy] = oldV[omc.submittedBy] || row[nmc.submittedBy];
+    row[nmc.submittedDate] = oldV[omc.submittedDate] || row[nmc.submittedDate];
+    row[nmc.status] = liveStatus;
+    ['approvedBy1','approvedDate1','approvedBy2','approvedDate2','approvedBy3','approvedDate3','agreementFileName','agreementFileUrl'].forEach(k => { row[nmc[k]] = oldV[omc[k]] || ''; });
+    row[nmc.rejectedBy] = ''; row[nmc.rejectedDate] = ''; row[nmc.rejectReason] = '';
+    ASSET_L3_FIELDS.forEach(f => { row[nmc[f.key]] = oldV[omc[f.key]] || ''; });
+    if(row[nmc.generatedHtml]) row[nmc.generatedHtml] = patchAssetL3DetailsInHtml(row[nmc.generatedHtml], assetL3DetailsFromValues(row, nmc));
+    const oldRow = live.rows[idx];
+    if(oldRow && oldRow.values[0][omc.rowUid]) row[nmc.rowUid] = oldRow.values[0][omc.rowUid];
+    row[nmc.description] = '';
+  });
+  const oldTagBd = assetGroupTaggedBd(live);
+  const oldTagTxt = parseTagBdList(oldTagBd).join(', '), newTagTxt = parseTagBdList(built.tagBdValue).join(', ');
+  const tagDiffLine = oldTagTxt !== newTagTxt ? 'Tag BD in-charge: ' + (oldTagTxt || '(none)') + ' → ' + (newTagTxt || '(none)') : '';
+  const fieldDiff = [buildAssetEditDiff(live, built, ctx.assetId, newId), tagDiffLine].filter(Boolean).join('\n');
+  if(!fieldDiff) throw new Error('Nothing has been changed — there is nothing to send for approval.');
+  const requestText = 'Change requested on ' + auditTimestampLabel() + ' by ' + (currentAccount.username || 'unknown') +
+    '\nJustification: ' + justification + '\n' + fieldDiff;
+  const payload = {
+    assetId: newId, oldAssetId: ctx.assetId, type: built.agreementType, rows: built.rows, tagBdValue: built.tagBdValue,
+    prevStatus: liveStatus, requestedBy: currentAccount.username || '', requestedDate: nowIso, request: requestText,
+    form: gatherAssetFormData(), remarks: built.remarks
+  };
+  await saveAssetPendingChange(oldV[omc.rowUid], payload);
+  const histEntry = 'Change REQUESTED via "Request edit" (awaiting Level 3 approval, not yet live) on ' + auditTimestampLabel() + ' by ' + (currentAccount.username || 'unknown') +
+    '\nJustification: ' + justification + '\n' + fieldDiff;
+  for(let i = 0; i < live.rows.length; i++){
+    const values = cloneRowValues(live.rows[i].values[0]);
+    values[omc.status] = STATUS_PENDING_CHANGE_3;
+    values[omc.rejectedBy] = currentAccount.username || '';
+    values[omc.rejectedDate] = nowIso;
+    values[omc.rejectReason] = requestText.length > 30000 ? requestText.slice(0, 30000) : requestText;
+    if(i === 0) values[omc.description] = appendAssetHistory(values[omc.description], histEntry);
+    await updateTableRow(live.tableName, live.rows[i].index, values);
+  }
+  await endAssetResubmit();
+  await notifyNextApproverAsset(STATUS_PENDING_CHANGE_3, ctx.assetId, built.remarks, requestText);
+}
+async function notifyAssetChangeOutcome(kind, assetId, toEmail, detail){
+  const email = String(toEmail || '').trim();
+  if(!email) return;
+  const displayId = friendlyAssetId(assetId);
+  const link = assetDeepLink(assetId);
+  const approved = kind === 'approved';
+  const msg = approved ? 'Your requested change to Asset ' + displayId + ' was approved.' : 'Your requested change to Asset ' + displayId + ' was rejected.';
+  addNotification([email], approved ? 'change_approved' : 'change_rejected', assetId, msg + (detail && !approved ? ' — ' + detail : ''), {}).catch(()=>{});
+  const html = '<p>' + escapeHtml(msg) + '</p>' +
+    (detail ? '<p><strong>' + (approved ? 'Note' : 'Reason') + ':</strong><br>' + escapeHtmlMultiline(detail) + '</p>' : '') +
+    '<p><a href="' + link + '">Open it in the Trade Confirmation app</a></p>';
+  try{ await sendMailGraph([email], (approved ? 'Change approved — ' : 'Change rejected — ') + displayId, html); }
+  catch(err){ console.error('Asset change outcome email failed', err); }
+}
+// Level 3: apply the staged change over the live rows.
+async function approveAssetChange(assetId){
+  await ensureFreshAssetWorkbookSession();
+  const live = await findAssetRowGroupLive(assetId);
+  if(!live) throw new Error('This asset agreement could not be found any more — please refresh the page.');
+  const oldV = live.rows[0].values[0], omc = live.mc;
+  if(oldV[omc.status] !== STATUS_PENDING_CHANGE_3) throw new Error('This asset agreement is not waiting on a change approval (current status: ' + (oldV[omc.status] || 'Unknown') + '). Please refresh the page.');
+  if(!canActOnStatus(STATUS_PENDING_CHANGE_3)) throw new Error('You are not able to approve this change.');
+  const payload = await loadAssetPendingChange(oldV[omc.rowUid]);
+  if(!payload || !payload.rows || !payload.rows.length) throw new Error('The requested change could not be found (it may already have been handled). Please refresh the page.');
+  const nmc = ASSET_MC_BY_TYPE[payload.type];
+  const nowIso = new Date().toISOString();
+  const histEntry = 'Change APPROVED by Admin Level 3 on ' + auditTimestampLabel() + ' by ' + (currentAccount.username || 'unknown') + ' — now live';
+  const history = appendAssetHistory(oldV[omc.description], histEntry);
+  const newTable = ASSET_TABLE_BY_TYPE[payload.type];
+  payload.rows.forEach((row, idx)=>{
+    row[nmc.status] = payload.prevStatus;
+    row[nmc.rejectedBy] = ''; row[nmc.rejectedDate] = ''; row[nmc.rejectReason] = '';
+    row[nmc.description] = idx === 0 ? history : '';
+  });
+  if(newTable === live.tableName){
+    const n = Math.min(payload.rows.length, live.rows.length);
+    for(let i = 0; i < n; i++) await updateTableRow(live.tableName, live.rows[i].index, payload.rows[i]);
+    if(payload.rows.length > n) await addTableRows(newTable, payload.rows.slice(n));
+    const surplus = live.rows.slice(n).map(r => r.index).sort((a,b)=> b - a);
+    for(const ix of surplus) await deleteTableRow(live.tableName, ix);
+  }else{
+    await addTableRows(newTable, payload.rows);
+    const old = live.rows.map(r => r.index).sort((a,b)=> b - a);
+    for(const ix of old) await deleteTableRow(live.tableName, ix);
+  }
+  const approvedListErrors = [];
+  if(payload.prevStatus === STATUS_APPROVED){
+    const after = await findAssetRowGroupLive(payload.assetId);
+    if(after){
+      let k = 0;
+      for(const r of after.rows){
+        k++;
+        const values = cloneRowValues(r.values[0]);
+        try{
+          const itemId = await addAssetApprovalToList(after.type, values);
+          if(itemId){ values[after.mc.approvedListItemId] = String(itemId); await updateTableRow(after.tableName, r.index, values); }
+        }catch(err){
+          console.error('Could not copy Device ' + k + ' into the "Asset Approval Record List" list', err);
+          approvedListErrors.push('Device ' + k + ': ' + err.message);
+        }
+      }
+    }
+  }
+  try{ await saveAssetSubmissionSnapshot(payload.rows[0][nmc.rowUid], payload.form); }catch(_){}
+  try{ await deleteAssetPendingChange(oldV[omc.rowUid]); }catch(err){ console.warn('Could not clear the staged Asset change', err); }
+  await loadAllAssetLogTables();
+  refreshAssetQueueAndHistoryUi();
+  const ownerEmail = bdInChargeEmail(oldV[omc.bdInCharge]) || oldV[omc.submittedBy];
+  await notifyAssetChangeOutcome('approved', payload.assetId, ownerEmail,
+    payload.prevStatus === STATUS_PENDING_3 ? 'It is now back at Pending Level 3 for the normal Level 3 approval.' : '');
+  if(approvedListErrors.length){
+    alert('The change was applied, but copying ' + approvedListErrors.length + ' device row(s) into the "Asset Approval Record List" list failed:\n\n' + approvedListErrors.join('\n\n') +
+      '\n\nThe change itself is saved — this only affects the separate list.');
+  }
+}
+// Level 3: discard the staged change; the agreement goes back to where it was.
+async function rejectAssetChange(assetId, reason){
+  const trimmed = (reason || '').trim();
+  if(!trimmed) throw new Error('A comment is required so the submitter knows why the change was rejected.');
+  await ensureFreshAssetWorkbookSession();
+  const live = await findAssetRowGroupLive(assetId);
+  if(!live) throw new Error('This asset agreement could not be found any more — please refresh the page.');
+  const oldV = live.rows[0].values[0], omc = live.mc;
+  if(oldV[omc.status] !== STATUS_PENDING_CHANGE_3) throw new Error('This asset agreement is not waiting on a change approval (current status: ' + (oldV[omc.status] || 'Unknown') + '). Please refresh the page.');
+  if(!canActOnStatus(STATUS_PENDING_CHANGE_3)) throw new Error('You are not able to reject this change.');
+  const payload = await loadAssetPendingChange(oldV[omc.rowUid]);
+  const restore = (payload && payload.prevStatus) || (oldV[omc.approvedBy3] ? STATUS_APPROVED : STATUS_PENDING_3);
+  const nowIso = new Date().toISOString();
+  const histEntry = 'Change REJECTED by Admin Level 3 on ' + auditTimestampLabel() + ' by ' + (currentAccount.username || 'unknown') + ' — live details unchanged\nReason: ' + trimmed;
+  for(let i = 0; i < live.rows.length; i++){
+    const values = cloneRowValues(live.rows[i].values[0]);
+    values[omc.status] = restore;
+    values[omc.rejectedBy] = currentAccount.username || '';
+    values[omc.rejectedDate] = nowIso;
+    values[omc.rejectReason] = trimmed;
+    if(i === 0) values[omc.description] = appendAssetHistory(values[omc.description], histEntry);
+    await updateTableRow(live.tableName, live.rows[i].index, values);
+  }
+  try{ await deleteAssetPendingChange(oldV[omc.rowUid]); }catch(err){ console.warn('Could not clear the staged Asset change', err); }
+  await loadAllAssetLogTables();
+  refreshAssetQueueAndHistoryUi();
+  await notifyAssetChangeOutcome('rejected', assetId, bdInChargeEmail(oldV[omc.bdInCharge]) || oldV[omc.submittedBy], trimmed);
 }
 
 /* ---- Asset Approve / Revert modals ---- */
@@ -18810,8 +19156,12 @@ document.getElementById('asset-l3-approve-modal-submit').addEventListener('click
   }
 });
 let assetRevertModalId = null;
-function openAssetRevertModal(assetId){
+let assetRevertModalEditing = false;
+let assetRevertModalRejectChange = false;
+function openAssetRevertModal(assetId, editing){
   assetRevertModalId = assetId;
+  assetRevertModalEditing = editing === true;
+  assetRevertModalRejectChange = editing === 'reject-change';
   document.getElementById('asset-revert-modal-id').textContent = friendlyAssetId(assetId);
   document.getElementById('asset-revert-comment').value = '';
   document.getElementById('asset-revert-modal-error').style.display = 'none';
@@ -18823,6 +19173,15 @@ function openAssetRevertModal(assetId){
     : status === STATUS_PENDING_3
     ? 'Admin Level 1 and Level 2 have already approved this (and the Level 2 agreement file stays attached). Instead of rejecting it outright you can send it back to whoever submitted it. They\'ll edit it from "My saved confirmations" and resubmit, which goes straight back to Pending Level 3.'
     : 'Nothing has approved this yet, so instead of rejecting it outright you can send it back to whoever submitted it. They\'ll edit it from "My saved confirmations" and resubmit for your (Level 1) approval.';
+  document.getElementById('asset-revert-modal-title').textContent = assetRevertModalEditing ? 'Edit revert comment' : (assetRevertModalRejectChange ? 'Reject requested change' : 'Revert to submitter');
+  document.getElementById('asset-revert-modal-submit').textContent = assetRevertModalEditing ? 'Save comment' : (assetRevertModalRejectChange ? 'Reject change' : 'Revert to submitter');
+  if(assetRevertModalRejectChange){
+    introEl.textContent = 'The requested change is discarded and the agreement stays exactly as it is now. The comment below is sent to the submitter.';
+  }
+  if(assetRevertModalEditing){
+    introEl.textContent = 'Update the comment the submitter will see. The previous wording is kept in the agreement\'s edit history (audit trail) and the submitter is emailed the updated comment.';
+    document.getElementById('asset-revert-comment').value = group ? String(group.rows[0].values[0][group.mc.rejectReason] || '') : '';
+  }
   document.getElementById('asset-revert-modal-overlay').style.display = 'flex';
   document.getElementById('asset-revert-comment').focus();
 }
@@ -18842,7 +19201,9 @@ document.getElementById('asset-revert-modal-submit').addEventListener('click', a
   errEl.style.display = 'none';
   btn.disabled = true;
   try{
-    await revertAssetDeal(assetId, comment);
+    if(assetRevertModalEditing) await editAssetRevertComment(assetId, comment);
+    else if(assetRevertModalRejectChange) await rejectAssetChange(assetId, comment);
+    else await revertAssetDeal(assetId, comment);
     closeAssetRevertModal();
   }catch(err){
     errEl.textContent = err.message;
@@ -18858,13 +19219,14 @@ document.getElementById('asset-revert-modal-submit').addEventListener('click', a
   if(!btn) return;
   btn.addEventListener('click', async ()=>{
     const wasResubmit = !!assetResubmitCtx;
+    const wasChange = !!(assetResubmitCtx && assetResubmitCtx.mode === 'change');
     btn.disabled = true;
     const note = document.getElementById('asset-save-note');
-    if(note){ note.textContent = wasResubmit ? 'Resubmitting…' : 'Saving…'; note.style.display = 'block'; }
+    if(note){ note.textContent = wasChange ? 'Submitting change…' : (wasResubmit ? 'Resubmitting…' : 'Saving…'); note.style.display = 'block'; }
     try{
       await saveAssetToLog();
       if(wasResubmit){
-        if(note){ note.textContent = 'Resubmitted — it is back with the approver who returned it.'; note.style.display = 'block'; }
+        if(note){ note.textContent = wasChange ? 'Change submitted — it is now waiting on Admin Level 3; the current details stay as they are until it is approved.' : 'Resubmitted — it is back with the approver for review.'; note.style.display = 'block'; }
         setTimeout(()=>{ if(note) note.style.display = 'none'; }, 3000);
         return;
       }
@@ -19019,6 +19381,10 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
     const canApprove = canAct && (status === STATUS_PENDING_1 || status === STATUS_PENDING_2 || status === STATUS_PENDING_3);
     const canRevert = canApprove;
     const canEditResend = scope === 'mine' && isOwner && !!ASSET_RESUBMIT_TO_STATUS[status] && canBuildAgreement();
+    // Post-approval "Request edit" (Pending Level 3 / Approved) and Level 3's
+    // decision on it — see requestAssetChange.
+    const canRequestChange = scope === 'mine' && isOwner && (status === STATUS_APPROVED || status === STATUS_PENDING_3) && canBuildAgreement();
+    const canDecideChange = scope === 'queue' && status === STATUS_PENDING_CHANGE_3 && canActOnStatus(status);
     const revertTitle = status === STATUS_PENDING_1
       ? 'Send this back to the submitter with a comment instead of rejecting it outright — they can edit and resubmit for Level 1 approval.'
       : status === STATUS_PENDING_2
@@ -19045,7 +19411,10 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
         '<button type="button" class="secondary asset-history-view-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;">View</button>' +
         (canApprove ? ' <button type="button" class="secondary asset-history-approve-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;">Approve</button>' : '') +
         (canRevert ? ' <button type="button" class="secondary asset-history-revert-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;color:#8a6d1f;border-color:#e8c99a;" title="'+escapeHtml(revertTitle)+'">Revert</button>' : '') +
-        (canEditResend ? ' <button type="button" class="secondary asset-history-edit-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;" title="'+escapeHtml(status === STATUS_PENDING_1 ? 'Reopen this asset agreement in the Asset tab and correct it before Level 1 approves — it stays at Pending Level 1 and the change is saved in the edit history.' : 'Reopen this asset agreement in the Asset tab, make the change and resubmit — it goes straight back to the level that returned it.')+'">Edit &amp; resend</button>' : '') +
+        (canDecideChange ? ' <button type="button" class="secondary asset-history-approve-change-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;" title="Apply the requested change to this agreement.">Approve change</button>' +
+          ' <button type="button" class="secondary asset-history-reject-change-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;color:#8a2d1f;border-color:#c1493a;" title="Discard the requested change — the agreement stays as it is.">Reject change</button>' : '') +
+        (canRequestChange ? ' <button type="button" class="secondary asset-history-request-change-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;" title="Change any detail of this agreement — the current details stay live until Admin Level 3 approves the change.">Request edit</button>' : '') +
+        (canEditResend ? ' <button type="button" class="secondary asset-history-edit-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;" title="'+escapeHtml(status === STATUS_PENDING_1 ? 'Reopen this asset agreement in the Asset tab and correct it before Level 1 approves — it stays at Pending Level 1 and the change is saved in the edit history.' : status === STATUS_PENDING_2 ? 'Reopen this asset agreement in the Asset tab, make the change and resubmit — Level 2 hasn\'t acted yet, so it goes back through Level 1 approval again.' : 'Reopen this asset agreement in the Asset tab, make the change and resubmit — it goes straight back to the level that returned it.')+'">Edit &amp; resend</button>' : '') +
       '</td></tr>';
     if(status === STATUS_REJECTED && v[mc.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
@@ -19060,12 +19429,25 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
         '<div style="margin-top:6px;">' + escapeHtml(String(v[mc.description])).replace(/\n/g,'<br>') + '</div>' +
         '</details></td></tr>';
     }
+    if(status === STATUS_PENDING_CHANGE_3 && v[mc.rejectReason]){
+      html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
+        '<div style="background:#f3ecf9;border:1px solid #cdb6e3;color:#4a2d63;border-radius:6px;padding:8px 10px;font-size:12px;">' +
+        '<strong>Requested change'+(v[mc.rejectedBy]?(' by '+escapeHtml(v[mc.rejectedBy])):'')+' — waiting on Admin Level 3; the details above are still the current ones:</strong><br>' + escapeHtmlMultiline(v[mc.rejectReason]) +
+        '</div></td></tr>';
+    }
+    if((status === STATUS_APPROVED || status === STATUS_PENDING_3) && v[mc.rejectReason]){
+      html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
+        '<div style="background:#fdecea;border:1px solid #e2a49a;color:#8a2d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
+        '<strong>Change request rejected'+(v[mc.rejectedBy]?(' by '+escapeHtml(v[mc.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[mc.rejectReason]) +
+        '</div></td></tr>';
+    }
     const rowRevertInfo = REVERT_STATUS_INFO[status];
     if(rowRevertInfo && v[mc.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<div style="background:#fdf3e7;border:1px solid #e8c99a;color:#8a6d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
         '<strong>Returned by Admin Level '+rowRevertInfo.level+(v[mc.rejectedBy]?(' — '+escapeHtml(v[mc.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[mc.rejectReason]) +
         (isOwner ? ' <em>Use “Edit &amp; resend” to make the change and resubmit — it goes straight back to Pending '+rowRevertInfo.resubmitTo+'.</em>' : '') +
+        (canEditRevertComment(status) ? ' <button type="button" class="secondary asset-history-edit-revert-btn" data-assetid="'+id+'" style="padding:2px 8px;font-size:11px;margin-left:6px;" title="Reword this comment — the old wording is kept in the edit history.">Edit comment</button>' : '') +
         '</div></td></tr>';
     }
   });
@@ -19315,6 +19697,20 @@ document.addEventListener('click', function(e){
   if(revert){ openAssetRevertModal(revert.dataset.assetid); return; }
   const edit = e.target.closest('.asset-history-edit-btn');
   if(edit){ openAssetForResubmit(edit.dataset.assetid); return; }
+  const reqChange = e.target.closest('.asset-history-request-change-btn');
+  if(reqChange){ openAssetForResubmit(reqChange.dataset.assetid, 'change'); return; }
+  const rejChange = e.target.closest('.asset-history-reject-change-btn');
+  if(rejChange){ openAssetRevertModal(rejChange.dataset.assetid, 'reject-change'); return; }
+  const appChange = e.target.closest('.asset-history-approve-change-btn');
+  if(appChange){
+    const aid = appChange.dataset.assetid;
+    if(!confirm('Apply the requested change to ' + friendlyAssetId(aid) + '?\n\nThe new details replace the current ones.')) return;
+    appChange.disabled = true;
+    approveAssetChange(aid).catch(err=>{ console.error('Approve change failed', err); alert('Could not approve the change: ' + err.message); appChange.disabled = false; });
+    return;
+  }
+  const editRevert = e.target.closest('.asset-history-edit-revert-btn');
+  if(editRevert){ openAssetRevertModal(editRevert.dataset.assetid, true); return; }
 });
 // Bell notifications about an Asset agreement open the Asset view.
 document.addEventListener('click', function(e){
