@@ -19380,7 +19380,7 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
     const canAct = scope === 'queue' && canActOnStatus(status);
     const canApprove = canAct && (status === STATUS_PENDING_1 || status === STATUS_PENDING_2 || status === STATUS_PENDING_3);
     const canRevert = canApprove;
-    const canEditResend = (scope === 'mine' || scope === 'admin') && canBuildAgreement() && (currentUserRole === 'superadmin' || (isOwner && !!ASSET_RESUBMIT_TO_STATUS[status])); // Super Admin sees the button on every row (it only works at a valid status)
+    const canEditResend = (scope === 'mine' || scope === 'queue') && canBuildAgreement() && (currentUserRole === 'superadmin' || (isOwner && !!ASSET_RESUBMIT_TO_STATUS[status])); // Super Admin sees the button on every row (it only works at a valid status)
     // Post-approval "Request edit" (Pending Level 3 / Approved) and Level 3's
     // decision on it — see requestAssetChange.
     const canRequestChange = (scope === 'mine' || scope === 'admin') && canBuildAgreement() && (currentUserRole === 'superadmin' || (isOwner && (status === STATUS_APPROVED || status === STATUS_PENDING_3)));
