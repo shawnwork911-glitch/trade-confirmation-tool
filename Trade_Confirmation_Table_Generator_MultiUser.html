@@ -1322,6 +1322,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
       <select id="history-filter-type" style="display:none;" aria-hidden="true" tabindex="-1"><option value="recs" selected>RECs</option><option value="carboncredit">Carbon Credit</option><option value="asset">Asset</option></select>
       <select id="history-filter-status"></select>
       <select id="history-filter-order"><option value="">All order types</option><option value="Stock-In (T)">Stock-In (T)</option><option value="Stock-Out (T)">Stock-Out (T)</option><option value="Stock-Out (R)">Stock-Out (R)</option><option value="Stock-In (R)">Stock-In (R)</option></select>
+      <select id="history-filter-tech"><option value="">All technologies</option></select>
       <span class="confirmation-filter-daterange">
         <span class="analysis-filter-group-label" style="margin-left:0;">Delivery Start:</span>
         <label style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:5px;">From <input type="date" id="history-filter-delivery-from"></label>
@@ -1341,6 +1342,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
       <select id="queue-filter-type" style="display:none;" aria-hidden="true" tabindex="-1"><option value="recs" selected>RECs</option><option value="carboncredit">Carbon Credit</option><option value="asset">Asset</option></select>
       <select id="queue-filter-status"></select>
       <select id="queue-filter-order"><option value="">All order types</option><option value="Stock-In (T)">Stock-In (T)</option><option value="Stock-Out (T)">Stock-Out (T)</option><option value="Stock-Out (R)">Stock-Out (R)</option><option value="Stock-In (R)">Stock-In (R)</option></select>
+      <select id="queue-filter-tech"><option value="">All technologies</option></select>
       <span class="confirmation-filter-daterange">
         <span class="analysis-filter-group-label" style="margin-left:0;">Delivery Start:</span>
         <label style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:5px;">From <input type="date" id="queue-filter-delivery-from"></label>
@@ -1359,6 +1361,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
       <select id="admin-filter-type" style="display:none;" aria-hidden="true" tabindex="-1"><option value="recs" selected>RECs</option><option value="carboncredit">Carbon Credit</option><option value="asset">Asset</option></select>
       <select id="admin-filter-status"></select>
       <select id="admin-filter-order"><option value="">All order types</option><option value="Stock-In (T)">Stock-In (T)</option><option value="Stock-Out (T)">Stock-Out (T)</option><option value="Stock-Out (R)">Stock-Out (R)</option><option value="Stock-In (R)">Stock-In (R)</option></select>
+      <select id="admin-filter-tech"><option value="">All technologies</option></select>
       <span class="confirmation-filter-daterange">
         <span class="analysis-filter-group-label" style="margin-left:0;">Delivery Start:</span>
         <label style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:5px;">From <input type="date" id="admin-filter-delivery-from"></label>
@@ -7772,6 +7775,16 @@ function confirmationGroupType(g){
 }
 function confirmationGroupTypeLabel(g){ return confirmationGroupType(g) === 'carboncredit' ? 'Carbon Credit' : 'RECs'; }
 function populateConfirmationFilterSelects(){
+  // Technology filter: every specific tech (not Carbon Credit's fixed "CC").
+  ['history-filter-tech','queue-filter-tech','admin-filter-tech'].forEach(id=>{
+    const sel = document.getElementById(id);
+    if(!sel || sel.options.length > 1) return;
+    TECHS.filter(c => c !== 'CC').forEach(c=>{
+      const o = document.createElement('option');
+      o.value = c; o.textContent = TECH_FULLNAMES[c] || c;
+      sel.appendChild(o);
+    });
+  });
   // Approval queue never contains Approved/Rejected deals (its cache is
   // pre-filtered to PENDING_STATUSES — see wireConfirmationFilterBars), so
   // offering those two as filter options there would just be dead choices
@@ -7886,8 +7899,11 @@ function compareGroupsByDeliveryEnd(a, b){
   }
   return String(b.rows[0].values[0][MC.submittedDate]||'').localeCompare(String(a.rows[0].values[0][MC.submittedDate]||''));
 }
-function confirmationGroupMatchesFilter(g, searchLower, statusFilter, typeFilter, orderTypeFilter, deliveryFromFilter, deliveryToFilter){
+function confirmationGroupMatchesFilter(g, searchLower, statusFilter, typeFilter, orderTypeFilter, deliveryFromFilter, deliveryToFilter, techFilter){
   if(typeFilter && confirmationGroupType(g) !== typeFilter) return false;
+  // Technology: stored per product as "SLR" or a combo like "SLR/WND" — match
+  // when ANY product in the deal includes the chosen tech.
+  if(techFilter && !(g.rows || []).some(r => String((r.values[0]||[])[MC.tech] || '').split('/').map(x=>x.trim().toUpperCase()).indexOf(techFilter) !== -1)) return false;
   if(orderTypeFilter && String((g.rows[0].values[0]||[])[MC.supplyDemand] || '').trim() !== orderTypeFilter) return false;
   if(statusFilter && !statusMatchesFilter(dealGroupStatus(g.rows), statusFilter)) return false;
   if(deliveryFromFilter || deliveryToFilter){
@@ -7928,13 +7944,15 @@ function applyConfirmationFilter(key, listElId, searchElId, statusElId, typeElId
   const status = (statusEl && statusEl.value) || '';
   const type = (typeEl && typeEl.value) || '';
   const orderType = (orderTypeEl && orderTypeEl.value) || '';
+  const techEl = document.getElementById(String(orderTypeElId).replace(/order$/, 'tech'));
+  const tech = ((techEl && techEl.value) || '').toUpperCase();
   const deliveryFromStr = (fromEl && fromEl.value) || '';
   const deliveryToStr = (toEl && toEl.value) || '';
   const deliveryFromDate = deliveryFromStr ? parseStoredDateToDate(deliveryFromStr) : null;
   const deliveryToDate = deliveryToStr ? parseStoredDateToDate(deliveryToStr) : null;
   const full = historyGroupsCache[key] || [];
-  const hasFilter = search || status || type || orderType || deliveryFromStr || deliveryToStr;
-  const filtered = hasFilter ? full.filter(g=>confirmationGroupMatchesFilter(g, search, status, type, orderType, deliveryFromDate, deliveryToDate)) : full;
+  const hasFilter = search || status || type || orderType || tech || deliveryFromStr || deliveryToStr;
+  const filtered = hasFilter ? full.filter(g=>confirmationGroupMatchesFilter(g, search, status, type, orderType, deliveryFromDate, deliveryToDate, tech)) : full;
   const opts = Object.assign({}, CONFIRMATION_FILTER_OPTS[key]);
   if(hasFilter) opts.emptyText = 'No confirmations match your filter.';
   // Passed through so the Delivery End Date cell only lists the date(s)
@@ -7955,7 +7973,8 @@ function wireConfirmationFilterBar(key, listElId, searchElId, statusElId, typeEl
   const fromEl = document.getElementById(deliveryFromElId);
   const toEl = document.getElementById(deliveryToElId);
   if(searchEl && !searchEl.dataset.wired){ searchEl.addEventListener('input', run); searchEl.dataset.wired = '1'; }
-  [statusEl,typeEl,orderTypeEl].forEach(el=>{ if(el && !el.dataset.wired){ el.addEventListener('change', run); el.dataset.wired = '1'; } });
+  const techEl = document.getElementById(String(orderTypeElId).replace(/order$/, 'tech'));
+  [statusEl,typeEl,orderTypeEl,techEl].forEach(el=>{ if(el && !el.dataset.wired){ el.addEventListener('change', run); el.dataset.wired = '1'; } });
   [fromEl,toEl].forEach(el=>{ if(el && !el.dataset.wired){ el.addEventListener('change', run); el.addEventListener('input', run); el.dataset.wired = '1'; } });
 }
 // Pinned card at the very top of the Confirmations tab: every pending deal
@@ -20071,6 +20090,13 @@ function setConfirmationTypeTab(type, opts){
   });
   CONFIRMATION_TYPE_SELECTS.forEach(id => { const el = document.getElementById(id); if(el) el.value = type; });
   // Order type exists on RECs and Carbon Credit only.
+  // Technology filter is RECs-only (Carbon Credit is always "CC"; Assets have none).
+  ['history-filter-tech','queue-filter-tech','admin-filter-tech'].forEach(id=>{
+    const el = document.getElementById(id);
+    if(!el) return;
+    if(type !== 'recs') el.value = '';
+    el.style.display = type === 'recs' ? '' : 'none';
+  });
   ['history-filter-order','queue-filter-order','admin-filter-order'].forEach(id=>{
     const el = document.getElementById(id);
     if(!el) return;
