@@ -2088,7 +2088,7 @@ const DEAL_ID_START_KEY = "dealIdStart";
 //   3), Rejected By, Rejected Date, Rejection Comment, Agreement File
 //   Name, Agreement File URL, Description, Row Uid, Approved List Item Id.
 const ASSET_YEAR_MIN = 2024, ASSET_YEAR_MAX = 2034;
-const ASSET_CURRENCY_OPTIONS = ['USD','SGD','MYR','EUR'];
+const ASSET_CURRENCY_OPTIONS = ['USD','SGD','MYR','EUR','AUD'];
 const ASSET_SHARED_KEYS = [
   'bdInCharge','assetId','entity','agreementStart','agreementEnd','supplier',
   'registry','deviceStatus','paymentTerm','broker','bnmRate','currency',
@@ -11300,9 +11300,9 @@ function parseVolumeForTotals(volume){
   return 0;
 }
 const ORDER_TYPES = ["Stock-In (T)","Stock-Out (T)","Stock-Out (R)","Stock-In (R)"];
-const CURRENCIES = ["USD","SGD","MYR"];
+const CURRENCIES = ["USD","SGD","MYR","AUD"];
 // Price currency (per-product "Price currency" field) — fixed dropdown.
-const PRICE_CURRENCIES = ["USD","EUR","SGD","MYR","CNY"];
+const PRICE_CURRENCIES = ["USD","EUR","SGD","MYR","CNY","AUD"];
 // Dropdown for the price currency. If an already-saved deal carries a currency
 // that is no longer in the list, it is kept as an extra option so opening the
 // edit window never silently changes it.
