@@ -1312,6 +1312,10 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
   <div class="card" id="redinfo-deals-card" style="display:none;">
     <p class="card-title" id="redinfo-deals-title">📋 Redemption Info Urgent</p>
     <p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px;">Stock-Out (R) deals past Level 1 approval with delivery within 14 days (or already past) and customer redemption info not yet ticked as received — closest delivery date first. Admins see all deals; everyone else sees only their own. Only Admin Level 3 and Super Admin can tick.</p>
+    <div id="redinfo-grouped-bar" style="display:none;margin:0 0 10px;">
+      <button type="button" id="redinfo-send-grouped-btn" class="secondary">📧 Send follow-up emails (1 email per BD)</button>
+      <span id="redinfo-grouped-status" style="font-size:12px;color:var(--text-secondary);margin-left:8px;"></span>
+    </div>
     <div id="redinfo-deals-list"></div>
   </div>
 
@@ -8084,6 +8088,83 @@ async function notifyRedemptionInfoDue(dealId, rows){
     console.error('Redemption info reminder email failed', err);
   }
 }
+// ---- Grouped redemption-info follow-up: ONE email per BD in-charge ----
+// Instead of one "[Follow up] Redemption info needed" email per deal, every
+// deal currently listed under "Redemption Info Urgent" is grouped by its BD
+// in-charge and each BD gets a single email with a table of all their deals
+// (Operations is on every email). Deals whose BD has no email on file go in
+// one separate email to Operations only. Admin Level 3 / Super Admin only.
+function redInfoGroupedByBd(){
+  const typeTab = (typeof confirmationTypeTab !== 'undefined') ? confirmationTypeTab : 'recs';
+  const source = ((isAdmin ? historyGroupsCache.admin : historyGroupsCache.mine) || []).filter(g => confirmationGroupType(g) === 'recs');
+  const due = source.filter(g => { const st = redInfoState(g); return st && st.due; })
+    .sort((a,b) => groupEarliestDeliveryEndMs(a) - groupEarliestDeliveryEndMs(b));
+  const byBd = new Map();
+  due.forEach(g => {
+    const v = g.rows[0].values[0];
+    const bdName = String(v[MC.salesPic] || '').trim();
+    const email = bdInChargeEmail(bdName);
+    const key = email || '(no email on file)';
+    if(!byBd.has(key)) byBd.set(key, { email, names: new Set(), deals: [] });
+    const entry = byBd.get(key);
+    if(bdName) entry.names.add(bdName);
+    entry.deals.push(g);
+  });
+  return { total: due.length, groups: Array.from(byBd.values()) };
+}
+function redInfoGroupedEmailHtml(entry){
+  const rowsHtml = entry.deals.map(g => {
+    const v = g.rows[0].values[0];
+    const id = String(v[MC.dealId] || '').trim();
+    const st = redInfoState(g);
+    const when = st.days < 0 ? (-st.days) + ' day(s) overdue' : (st.days === 0 ? 'today' : 'in ' + st.days + ' day(s)');
+    const td = 'style="border:1px solid #ccc;padding:6px 10px;"';
+    return '<tr>' +
+      '<td ' + td + '><a href="' + dealDeepLink(id) + '">' + escapeHtml(friendlyDealId(id)) + '</a></td>' +
+      '<td ' + td + '>' + escapeHtml(v[MC.company] || '') + '</td>' +
+      '<td ' + td + '>' + escapeHtml(formatStoredDate(v[MC.deliveryStart])) + '</td>' +
+      '<td ' + td + '>' + escapeHtml(when) + '</td></tr>';
+  }).join('');
+  const th = 'style="border:1px solid #ccc;padding:6px 10px;background:#f2f2f2;text-align:left;"';
+  const who = entry.email ? '' : '<p><strong>Note:</strong> no email is on file for the BD in-charge of these deals (' + escapeHtml(Array.from(entry.names).join(', ') || 'not set') + ') — Operations please follow up directly.</p>';
+  return '<p>Customer redemption info has not been marked as received for the following Stock-Out (R) deal(s) (' + entry.deals.length + '):</p>' +
+    '<table style="border-collapse:collapse;font-size:13px;"><thead><tr><th ' + th + '>Deal ID</th><th ' + th + '>Customer</th><th ' + th + '>Delivery</th><th ' + th + '>Timing</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+    who +
+    '<p><strong>BD:</strong> please ask your customer(s) to fill in the Redemption Information form (Redemption Form tab) and send it to Operations.<br><strong>Operations:</strong> once all info is received for a deal, tick "All redemption info received" on that deal.</p>';
+}
+async function sendGroupedRedemptionFollowUps(){
+  if(!canRequestRedemptionRole()) throw new Error('Only an Admin Level 3 or Super Admin can send these.');
+  const { total, groups } = redInfoGroupedByBd();
+  if(!total) { alert('No deals are currently waiting on redemption info.'); return; }
+  const summary = groups.map(e => '• ' + (e.email || 'Operations only (no BD email)') + ' — ' + e.deals.length + ' deal(s)').join('\n');
+  if(!confirm('Send ' + groups.length + ' email(s) covering ' + total + ' deal(s)?\n\n' + summary + '\n\nOperations is included on every email.')) return;
+  let sent = 0;
+  for(const entry of groups){
+    const to = ['operations@saxonrenewables.com'];
+    if(entry.email && !to.includes(entry.email)) to.push(entry.email);
+    const label = entry.deals.length === 1
+      ? 'Deal ' + friendlyDealId(String(entry.deals[0].rows[0].values[0][MC.dealId] || '').trim())
+      : entry.deals.length + ' deals' + (entry.names.size ? ' — ' + Array.from(entry.names).join(', ') : '');
+    await sendMailGraph(to, '[Follow up] Redemption info needed — ' + label, redInfoGroupedEmailHtml(entry));
+    sent++;
+  }
+  return sent;
+}
+document.addEventListener('click', async e => {
+  const btn = e.target && e.target.closest ? e.target.closest('#redinfo-send-grouped-btn') : null;
+  if(!btn) return;
+  const statusEl = document.getElementById('redinfo-grouped-status');
+  btn.disabled = true;
+  try{
+    const n = await sendGroupedRedemptionFollowUps();
+    if(statusEl) statusEl.textContent = n ? ('✅ Sent ' + n + ' email(s) at ' + new Date().toLocaleTimeString()) : '';
+  }catch(err){
+    if(statusEl) statusEl.textContent = '';
+    alert('Could not send the follow-up emails: ' + err.message);
+  }finally{
+    btn.disabled = false;
+  }
+});
 function renderUrgentDeliveries(){
   // Admins / Superadmin see every deal. Everyone else only sees deals they own,
   // are BD in-charge of, or are tagged on (same set as My Saved Confirmations).
@@ -8124,6 +8205,8 @@ function renderUrgentDeliveries(){
     titleId: 'redinfo-deals-title', titleText: '📋 Redemption Info Urgent',
     emptyText: 'No urgent redemption info right now.'
   });
+  const redBar = document.getElementById('redinfo-grouped-bar');
+  if(redBar) redBar.style.display = (canRequestRedemptionRole() && redInfoDue.length) ? 'block' : 'none';
 }
 function renderDeliveryList(cfg){
   const listEl = document.getElementById(cfg.listId);
