@@ -17315,6 +17315,11 @@ async function onNotifPanelClick(e){
     agreementType = 'Outright Purchase';
     yearCount = 1;
     productCount = 1;
+    // Empty the pricing and device blocks first: their render functions copy
+    // existing values back in, which would keep the old data after a reset.
+    // Locked fields are still restored from their saved locks.
+    document.getElementById('asset-pricing-body').innerHTML = '';
+    document.getElementById('asset-products-container').innerHTML = '';
     buildHeaderFields();
     syncSegmentedUi();
     renderPricingSection();
@@ -17364,7 +17369,7 @@ async function onNotifPanelClick(e){
       setTimeout(()=>{ status.style.display='none'; }, 2500);
     });
     document.getElementById('asset-reset-btn').addEventListener('click', ()=>{
-      if(confirm('Clear all fields on the Asset form and start over?')) window.assetResetForm();
+      if(confirm('Reset all data? Locked fields are kept; unlocked fields clear.')) window.assetResetForm();
     });
 
     buildHeaderFields();
