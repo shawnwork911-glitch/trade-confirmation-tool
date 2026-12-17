@@ -16317,8 +16317,8 @@ async function onNotifPanelClick(e){
     }
   });
 
-  const DEVICE_STATUS_OPTIONS = ["New","Renew","Transfer"];
-  const ASSET_REGISTRY_OPTIONS = ["I-REC (MY)","I-REC (SG)","TIGR to IREC(MY)","TIGR to IREC(SG)"];
+  const DEVICE_STATUS_OPTIONS = ["New","Renew","Transfer","Migrate"];
+  const ASSET_REGISTRY = 'IREC'; // only one registry
   // Min Commitment Volume — compulsory text box, filled in by BD.
   // Enter "-" if there is no minimum.
   function minCommitmentFieldHtml(){
@@ -16376,7 +16376,7 @@ async function onNotifPanelClick(e){
     document.getElementById('asset-agreement-fields').innerHTML =
       lockableField('Agreement Start Date', dateInput('asset-h-agreement-start'), 'asset-h-agreement-start') +
       lockableField('Agreement End Date', dateInput('asset-h-agreement-end'), 'asset-h-agreement-end') +
-      lockableField('Registry', selectInput('asset-h-registry', ASSET_REGISTRY_OPTIONS, ASSET_REGISTRY_OPTIONS[0]), 'asset-h-registry') +
+      fieldHtml('Registry', '<input type="text" id="asset-h-registry" value="'+ASSET_REGISTRY+'" readonly/>', 'asset-h-registry') +
       lockableField('Device Country', selectInput('asset-h-device-country', ASSET_DEVICE_COUNTRY_OPTIONS, ASSET_DEVICE_COUNTRY_OPTIONS[0]), 'asset-h-device-country') +
       lockableField('Fuel', selectInput('asset-h-fuel', ASSET_FUEL_OPTIONS, ASSET_FUEL_OPTIONS[0]), 'asset-h-fuel') +
       lockableField('Device status', selectInput('asset-h-device-status', DEVICE_STATUS_OPTIONS, DEVICE_STATUS_OPTIONS[0]), 'asset-h-device-status') +
@@ -17113,7 +17113,7 @@ async function onNotifPanelClick(e){
     }
     rows.push(['Agreement Start Date', formatDisplayDate(val('asset-h-agreement-start'))]);
     rows.push(['Agreement End Date', formatDisplayDate(val('asset-h-agreement-end'))]);
-    rows.push(['Registry', registryDisplayName(val('asset-h-registry'))]);
+    rows.push(['Registry', val('asset-h-registry')]);
     rows.push(['Device Country', val('asset-h-device-country')]);
     rows.push(['Fuel', val('asset-h-fuel')]);
     rows.push(['Device status', val('asset-h-device-status')]);
@@ -17596,26 +17596,10 @@ function applyAssetDraftData(data){
   // Re-sync the BNM Rate textarea's shown/disabled/cleared state to match
   // the restored tick-box state (see the change listener in
   // bnmRateFieldHtml()'s setup).
-  // Drafts saved before the Registry list changed hold "IREC"/"TIGR", which
-  // aren't options any more (the select would show blank). Map them to the
-  // new "I-REC (MY)" style value using the restored Entity (MY/SG).
+  // IREC is the only registry, so older drafts/records that hold another
+  // value are set to it when loaded into the form.
   const regEl = document.getElementById('asset-h-registry');
-  const rawReg = String((data.allValues || {})['asset-h-registry'] || '').trim();
-  const oldReg = rawReg.toUpperCase();
-  if(regEl && !regEl.value && rawReg){
-    const ent = (document.getElementById('asset-h-entity') || {}).value === 'SG' ? 'SG' : 'MY';
-    if(oldReg === 'IREC'){
-      regEl.value = 'I-REC (' + ent + ')';
-    } else {
-      // TIGR (MY) / TIGR (SG) were removed from the list. Records saved
-      // with them keep their value as a one-off option so nothing is lost.
-      const legacy = oldReg === 'TIGR' ? 'TIGR (' + ent + ')' : rawReg;
-      const opt = document.createElement('option');
-      opt.value = legacy; opt.textContent = legacy;
-      regEl.appendChild(opt);
-      regEl.value = legacy;
-    }
-  }
+  if(regEl) regEl.value = 'IREC';
   if(window.assetSyncBrokerUi){
     // syncAssetBrokerUi clears hidden fields, so re-apply the saved broker
     // values after showing the right parts.
