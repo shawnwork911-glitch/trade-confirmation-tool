@@ -16805,6 +16805,7 @@ async function onNotifPanelClick(e){
       // column found by HEADER NAME at the end of each of the 3 Asset
       // tables (see buildAssetRowsFromForm).
       '<div class="asset-full-row">'+lockableField('Tag BD in-charge (optional — view only)', tagBdChecklistHtml('asset-h-tag-bd','','asset-h-bd'), 'asset-h-tag-bd')+'</div>' +
+      '<div class="asset-full-row"><label style="display:flex;align-items:flex-start;gap:8px;margin:0;font-weight:600;"><input type="checkbox" id="asset-h-sign-first" style="width:auto;margin-top:3px;"> <span>Agreement signed first<br><span style="font-weight:400;font-size:12px;color:var(--text-secondary);">Tick if the agreement must be signed before the documents are uploaded. After Level 1 it goes straight to Level 2; the documents are uploaded and checked after Level 2, before Level 3.</span></span></label></div>' +
       '<div class="asset-l3-only-field" style="display:none;">'+lockableField('Finance Email', textInput('asset-h-finance-email','finance@company.com'), 'asset-h-finance-email')+'</div>' +
       '<div class="asset-l3-only-field" style="display:none;">'+lockableField('Bank Name', textInput('asset-h-bank-name','Bank name'), 'asset-h-bank-name')+'</div>' +
       '<div class="asset-l3-only-field" style="display:none;">'+lockableField('Bank Account Number', textInput('asset-h-bank-account-number','Bank account number'), 'asset-h-bank-account-number')+'</div>' +
@@ -18374,6 +18375,22 @@ document.addEventListener('change', (e)=>{
    first "Save agreement" and by "Resubmit" after a Revert, so both always
    write exactly the same columns. Returns { agreementType, tableName, mc,
    colCount, rows, preview, remarks }. */
+const ASSET_SIGNFIRST_COLUMN_NAME = 'Sign Agreement First';
+function assetSignFirstColumnIndex(tableName){
+  const names = tableColumnNamesCache[tableName];
+  if(!names) return -1;
+  return names.map(normalizeHeaderName).indexOf(normalizeHeaderName(ASSET_SIGNFIRST_COLUMN_NAME));
+}
+function assetSignFirstOfRow(rv, tableName){
+  const idx = assetSignFirstColumnIndex(tableName);
+  return idx >= 0 && rv && /^(yes|true|y|1)$/i.test(String(rv[idx] == null ? '' : rv[idx]).trim());
+}
+// True when the agreement was ticked "Agreement signed first" (any device row).
+function assetSignFirstOfGroup(g){
+  if(!g || !g.rows) return false;
+  const tn = g.tableName || ASSET_TABLE_BY_TYPE[g.type];
+  return g.rows.some(r => assetSignFirstOfRow((r.values || [])[0], tn));
+}
 const ASSET_USAGE_COLUMN_NAME = 'Device Usage';
 function assetUsageColumnIndex(tableName){
   const names = tableColumnNamesCache[tableName];
@@ -18554,6 +18571,13 @@ async function buildAssetRowsFromForm(assetId, nowIso){
     throw new Error('The ' + tableName + ' table in SharePoint is missing the "' + TAG_BD_COLUMN_NAME + '" column needed for "Tag BD in-charge". Ask an admin to add it at the end of the table, or untick the tag box.');
   }
   if(tagIdx >= 0) rowsToWrite.forEach(row => { while(row.length <= tagIdx) row.push(''); row[tagIdx] = tagBdValue; });
+  {
+    const signFirst = !!(document.getElementById('asset-h-sign-first') || {}).checked;
+    let sfIdx = assetSignFirstColumnIndex(tableName);
+    if(sfIdx < 0){ await getTableColumnCount(tableName, true); sfIdx = assetSignFirstColumnIndex(tableName); }
+    if(sfIdx < 0 && signFirst) throw new Error('The ' + tableName + ' table in SharePoint is missing the "' + ASSET_SIGNFIRST_COLUMN_NAME + '" column. Ask an admin to add it as a new last column of the table, or untick "Agreement signed first".');
+    if(sfIdx >= 0) rowsToWrite.forEach(row => { while(row.length <= sfIdx) row.push(''); row[sfIdx] = signFirst ? 'Yes' : ''; });
+  }
   if(agreementType === 'Self Manage'){
     let useIdx = assetUsageColumnIndex(tableName);
     if(useIdx < 0){ await getTableColumnCount(tableName, true); useIdx = assetUsageColumnIndex(tableName); }
@@ -18745,6 +18769,7 @@ async function addAssetApprovalToList(agreementType, values){
   desiredByDisplayName['Service Type'] = (agreementType === 'Self Manage') ? (values[mc.serviceType] || '') : '';
   desiredByDisplayName['Frequency of Service'] = (agreementType === 'Self Manage') ? (values[mc.serviceFrequency] || '') : '';
   desiredByDisplayName['Service Fee Amount'] = (agreementType === 'Self Manage') ? values[mc.serviceFeeAmt] : '';
+  desiredByDisplayName['Sign Agreement First'] = assetSignFirstOfRow(values, ASSET_TABLE_BY_TYPE[agreementType]) ? 'Yes' : '';
   desiredByDisplayName['Device Usage'] = (agreementType === 'Self Manage') ? assetUsageFromRow(values) : '';
   desiredByDisplayName['Special Charge Remarks'] = ('specialChargeRemarks' in mc) ? (values[mc.specialChargeRemarks] || '') : '';
   const fields = {};
@@ -18943,7 +18968,7 @@ async function approveAssetDeal(assetId, file, l3Details){
   const { type, tableName, mc, rows: matching } = group;
   const currentStatus = matching[0].values[0][mc.status];
   if(!canActOnStatus(currentStatus)) throw new Error('You are not able to approve this asset agreement at its current stage.');
-  if(currentStatus === STATUS_PENDING_2){ const gateMsg = await window.adocsL2Gate(assetId); if(gateMsg) throw new Error(gateMsg); }
+  if(currentStatus === STATUS_PENDING_2 || currentStatus === STATUS_PENDING_3){ const gateMsg = await window.adocsGate(group, currentStatus, assetId); if(gateMsg) throw new Error(gateMsg); }
   if(currentStatus === STATUS_PENDING_2 && !agreementFiles.length) throw new Error('Level 2 approval requires the signed agreement to be attached.');
   let l3 = null;
   if(currentStatus === STATUS_PENDING_3){
@@ -18954,8 +18979,8 @@ async function approveAssetDeal(assetId, file, l3Details){
   }
   const nowIso = new Date().toISOString();
   let nextStatus, byCol, dateCol;
-  if(currentStatus === STATUS_PENDING_1){ nextStatus = STATUS_PENDING_DOCS; byCol = mc.approvedBy1; dateCol = mc.approvedDate1; }
-  else if(currentStatus === STATUS_PENDING_2){ nextStatus = STATUS_PENDING_3; byCol = mc.approvedBy2; dateCol = mc.approvedDate2; }
+  if(currentStatus === STATUS_PENDING_1){ nextStatus = assetSignFirstOfGroup(group) ? STATUS_PENDING_2 : STATUS_PENDING_DOCS; byCol = mc.approvedBy1; dateCol = mc.approvedDate1; }
+  else if(currentStatus === STATUS_PENDING_2){ nextStatus = assetSignFirstOfGroup(group) ? STATUS_PENDING_DOCS : STATUS_PENDING_3; byCol = mc.approvedBy2; dateCol = mc.approvedDate2; }
   else if(currentStatus === STATUS_PENDING_3){ nextStatus = STATUS_APPROVED; byCol = mc.approvedBy3; dateCol = mc.approvedDate3; }
   else throw new Error('This asset agreement is not waiting on an approval (current status: ' + (currentStatus || 'Unknown') + ').');
   let assignedAssetId = null;
@@ -19251,6 +19276,7 @@ async function openAssetForResubmit(assetId, mode){
   // The table is the source of truth for the tag (older snapshots predate it).
   const tagEl = document.getElementById('asset-h-tag-bd');
   if(tagEl){ tagEl.value = assetGroupTaggedBd(group); syncAllTagBdChecklists(document.getElementById('tab-panel-asset')); }
+  { const sfEl = document.getElementById('asset-h-sign-first'); if(sfEl) sfEl.checked = assetSignFirstOfGroup(group); }
   currentAssetDocId = assetId;
   currentAssetSubmittedDate = v[mc.submittedDate] || null;
   const out = document.getElementById('asset-output-section');
@@ -19367,7 +19393,7 @@ async function resubmitAssetDeal(){
   const built = await buildAssetRowsFromForm(newId, nowIso);
   const nmc = built.mc;
   // Going straight back to Level 2 still needs a full set of documents.
-  if(target === STATUS_PENDING_2){
+  if(target === STATUS_PENDING_2 && !assetSignFirstOfGroup(live)){
     const uidRows = built.rows.map((row, idx) => { const c = row.slice(); if(live.rows[idx]) c[nmc.rowUid] = live.rows[idx].values[0][omc.rowUid] || c[nmc.rowUid]; return c; });
     if(!(await window.adocsComplete(newId, nmc, uidRows))) target = STATUS_PENDING_DOCS;
   }
@@ -22667,7 +22693,10 @@ async function graphFetchAll(path){
   const isSf02Reviewer = () => currentUserRole === 'superadmin' || currentUserRole === 'admin3';
   const canSeeAgreement = g => isAdmin || isAssetOwnerEmail(me(), g) || isAssetTaggedViewer(me(), g);
   const canUpload = g => [STATUS_PENDING_DOCS, STATUS_REVERTED_2].includes(assetGroupStatus(g)) && (currentUserRole === 'superadmin' || isAssetOwnerEmail(me(), g));
-  const canReopen = g => [STATUS_PENDING_2, STATUS_PENDING_3].includes(assetGroupStatus(g)) && (currentUserRole === 'superadmin' || currentUserRole === 'admin2');
+  const signFirst = g => assetSignFirstOfGroup(g);
+  /* The stage at which Level 3 / Super Admin sign-off is needed: before L2 normally, before L3 when the agreement is signed first. */
+  const gateStage = g => signFirst(g) ? STATUS_PENDING_3 : STATUS_PENDING_2;
+  const canReopen = g => [STATUS_PENDING_2, STATUS_PENDING_3].includes(assetGroupStatus(g)) && !(signFirst(g) && assetGroupStatus(g) === STATUS_PENDING_2) && (currentUserRole === 'superadmin' || currentUserRole === 'admin2');
   const val = (g, i, key) => { const c = g.mc[key]; return c === undefined ? '' : String(g.rows[i].values[0][c] == null ? '' : g.rows[i].values[0][c]).trim(); };
   const uidOf = (g, i) => val(g, i, 'rowUid') || ('device' + (i + 1));
 
@@ -22815,7 +22844,7 @@ async function graphFetchAll(path){
     const manifest = await readManifest(folder);
     const files = await loadFiles(group, folder, manifest);
     let signoff = null;
-    if(assetGroupStatus(group) === STATUS_PENDING_2){ try{ signoff = await signoffState(assetId); }catch(e){ console.warn('sign-off not read', e); } }
+    if(assetGroupStatus(group) === gateStage(group)){ try{ signoff = await signoffState(assetId); }catch(e){ console.warn('sign-off not read', e); } }
     return { assetId, group, folder, manifest, files, check: await readCheck(folder), signoff };
   }
 
@@ -22902,22 +22931,23 @@ async function graphFetchAll(path){
   function render(){
     renderPicker();
     const body = $('adocs-body'); if(!body) return;
-    const bulkN = currentUserRole === 'superadmin' ? buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && assetGroupStatus(g) === STATUS_PENDING_2).length : 0;
+    const bulkN = currentUserRole === 'superadmin' ? buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && assetGroupStatus(g) === STATUS_PENDING_2 && !signFirst(g)).length : 0;
     const bulk = bulkN ? '<div class="card"><p class="card-note" style="margin-top:0;">' + bulkN + ' agreement(s) are at Pending Level 2. Agreements that went to Level 2 before the documents step (no documents submitted) can be sent back to Pending Documents in one go. Agreements whose documents were already submitted through the new step are skipped.</p><button type="button" class="secondary" id="adocs-reopen-all"' + (busy ? ' disabled' : '') + '>Reopen all old Pending Level 2 for BD documents</button></div>' : '';
     if(!S){ body.innerHTML = bulk; return; }
     const g = S.group, status = assetGroupStatus(g), editable = canUpload(g);
     const v = g.rows[0].values[0];
     let note = '';
-    if(status === STATUS_PENDING_DOCS) note = 'Level 1 has approved. Upload every required document for each device, then submit for Level 2 approval.';
+    if(status === STATUS_PENDING_DOCS) note = signFirst(g) ? 'Level 2 has approved the signed agreement. Upload every required document for each device, then submit for Level 3 approval.' : 'Level 1 has approved. Upload every required document for each device, then submit for Level 2 approval.';
+    else if(status === STATUS_PENDING_2 && signFirst(g)) note = 'Agreement signed first: documents are uploaded after Level 2 approves it. Status: Pending Level 2.';
     else if(status === STATUS_REVERTED_2) note = 'Level 2 sent this back: ' + (v[g.mc.rejectReason] || '(no comment)') + ' Fix the documents and submit again, or use “Edit & resend” if the agreement details are wrong.';
     else note = 'Status: ' + status + '. Documents are read-only.';
     let html = bulk + '<div class="card"><p class="card-note" style="margin:0;white-space:pre-wrap;">' + esc(note) + '</p></div>';
     html += checkHtml();
-    if(status === STATUS_PENDING_2 && S.signoff){
-      const so = S.signoff;
+    if(status === gateStage(g) && S.signoff){
+      const so = S.signoff, nxt = signFirst(g) ? 'Level 3' : 'Level 2';
       let t;
-      if(so.signed) t = 'Documents signed off by ' + esc(so.signoff.by) + ' on ' + esc(String(so.signoff.at).slice(0, 16).replace('T', ' ')) + '. Level 2 can approve.';
-      else t = so.submitted ? 'Waiting for Level 3 or Super Admin to check the documents and sign off. Level 2 cannot approve until then.' : 'No documents were submitted for this agreement, so Level 2 cannot approve it. Use “Reopen for BD documents”.';
+      if(so.signed) t = 'Documents signed off by ' + esc(so.signoff.by) + ' on ' + esc(String(so.signoff.at).slice(0, 16).replace('T', ' ')) + '. ' + nxt + ' can approve.';
+      else t = so.submitted ? 'Waiting for Level 3 or Super Admin to check the documents and sign off. ' + nxt + ' cannot approve until then.' : 'No documents were submitted for this agreement, so ' + nxt + ' cannot approve it. Use “Reopen for BD documents”.';
       html += '<div class="card"><p class="card-note" style="margin-top:0;">' + t + '</p>' +
         (canSignOff() && so.submitted ? (so.signed ? '<button type="button" class="secondary" id="adocs-unsign"' + (busy ? ' disabled' : '') + '>Remove sign-off</button>' : '<button type="button" id="adocs-sign"' + (busy ? ' disabled' : '') + '>Mark documents checked</button>') : '') + '</div>';
     }
@@ -22926,8 +22956,8 @@ async function graphFetchAll(path){
       const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]) })).filter(x => x.miss.length);
       const dup = duplicateCodes(g);
       const problems = incomplete.map(x => 'Device ' + (x.i + 1) + ': ' + x.miss.join(', ')).concat(dup.length ? ['Two devices use the same code: ' + dup.join(', ')] : []);
-      html += '<div class="card">' + (problems.length ? '<p class="card-note" style="margin-top:0;white-space:pre-wrap;">Still needed before Level 2:\n' + esc(problems.join('\n')) + '</p>' : '<p class="card-note" style="margin-top:0;">All required documents are uploaded.</p>') +
-        '<button type="button" id="adocs-submit"' + (problems.length || busy ? ' disabled' : '') + '>Submit for Level 2 approval</button></div>';
+      html += '<div class="card">' + (problems.length ? '<p class="card-note" style="margin-top:0;white-space:pre-wrap;">Still needed before ' + (signFirst(g) ? 'Level 3' : 'Level 2') + ':\n' + esc(problems.join('\n')) + '</p>' : '<p class="card-note" style="margin-top:0;">All required documents are uploaded.</p>') +
+        '<button type="button" id="adocs-submit"' + (problems.length || busy ? ' disabled' : '') + '>Submit for ' + (signFirst(g) ? 'Level 3' : 'Level 2') + ' approval</button></div>';
     }
     if(canReopen(g)){
       html += '<div class="card"><p class="card-note" style="margin-top:0;">Documents or details missing? Send this agreement back to Pending Documents so the BD user can fill in the setup and upload the files, then submit for Level 2 again.</p>' +
@@ -23024,7 +23054,7 @@ async function graphFetchAll(path){
 
   async function reopenAllPending2(){
     if(busy || currentUserRole !== 'superadmin') return;
-    const list = buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && assetGroupStatus(g) === STATUS_PENDING_2);
+    const list = buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && assetGroupStatus(g) === STATUS_PENDING_2 && !signFirst(g));
     if(!list.length) return;
     const note = prompt('Send ' + list.length + ' Pending Level 2 agreement(s) back to Pending Documents?\nThose with documents already submitted through the new step are skipped.\n\nOptional note for the BD users:', 'Documents step added. Please complete the device setup and upload the checklist documents.');
     if(note === null) return;
@@ -23100,7 +23130,8 @@ async function graphFetchAll(path){
   }
 
   async function submitForLevel2(){
-    if(!confirm('Submit Asset ID ' + S.assetId + ' for Level 2 approval?\n\nDocuments become read-only once submitted.')) return;
+    const toStatus = signFirst(S.group) ? STATUS_PENDING_3 : STATUS_PENDING_2, toLabel = toStatus === STATUS_PENDING_3 ? 'Level 3' : 'Level 2';
+    if(!confirm('Submit Asset ID ' + S.assetId + ' for ' + toLabel + ' approval?\n\nDocuments become read-only once submitted.')) return;
     let submitted = false;
     await change('Checking documents…', async () => {
       const g = S.group, fromStatus = assetGroupStatus(g);
@@ -23119,14 +23150,14 @@ async function graphFetchAll(path){
       const live = await findAssetRowGroupLive(S.assetId);
       if(!live || assetGroupStatus(live) !== fromStatus) throw new Error('This agreement changed while you were submitting. Please reopen it and try again.');
       const mc = live.mc, first = live.rows[0].values[0];
-      let entry = 'Documents submitted for Level 2 approval on ' + auditTimestampLabel() + ' by ' + currentAccount.username;
+      let entry = 'Documents submitted for ' + toLabel + ' approval on ' + auditTimestampLabel() + ' by ' + currentAccount.username;
       if(fromStatus === STATUS_REVERTED_2 && first[mc.rejectReason]) entry += '\nAdmin Level 2’s comment: ' + first[mc.rejectReason];
       const prior = String(first[mc.description] || '').trim();
       let history = prior ? prior + '\n\n---\n\n' + entry : entry;
       if(history.length > EDIT_HISTORY_MAX_CHARS) history = trimEditHistoryToFit(history, EDIT_HISTORY_MAX_CHARS);
       for(let i = 0; i < live.rows.length; i++){
         const values = cloneRowValues(live.rows[i].values[0]);
-        values[mc.status] = STATUS_PENDING_2;
+        values[mc.status] = toStatus;
         values[mc.rejectedBy] = ''; values[mc.rejectedDate] = ''; values[mc.rejectReason] = '';
         if(i === 0) values[mc.description] = history;
         await updateTableRow(live.tableName, live.rows[i].index, values);
@@ -23134,9 +23165,9 @@ async function graphFetchAll(path){
       submitted = true;
       await loadAllAssetLogTables();
       S.group = await findAssetRowGroupLive(S.assetId);
-      await notifyNextApproverAsset(STATUS_PENDING_2, S.assetId, String(first[mc.specialRemarks] || ''));
+      await notifyNextApproverAsset(toStatus, S.assetId, String(first[mc.specialRemarks] || ''));
       refreshAssetQueueAndHistoryUi();
-      return 'Submitted for Level 2 approval.' + sf2Warn;
+      return 'Submitted for ' + toLabel + ' approval.' + sf2Warn;
     });
     if(submitted) render();
   }
@@ -23147,11 +23178,12 @@ async function graphFetchAll(path){
     const to = Array.from(new Set([String(v[mc.submittedBy] || ''), bdInChargeEmail(v[mc.bdInCharge]) || ''].map(e => e.trim().toLowerCase()).filter(Boolean)));
     if(!to.length) return;
     const link = location.origin + location.pathname + '?assetdocs=' + encodeURIComponent(assetId);
-    addNotification(to, 'approval_needed', assetId, 'Asset ' + assetId + ' passed Level 1 — upload its documents before Level 2.', {}).catch(()=>{});
+    const sf = signFirst(group), passed = sf ? 'Level 2' : 'Level 1', before = sf ? 'Level 3' : 'Level 2';
+    addNotification(to, 'approval_needed', assetId, 'Asset ' + assetId + ' passed ' + passed + ' — upload its documents before ' + before + '.', {}).catch(()=>{});
     try{
-      await sendMailGraph(to, 'Documents needed — ' + assetId + ' (before Level 2 approval)',
-        '<p>Asset ID <strong>' + escapeHtml(assetId) + '</strong> has passed Level 1 approval.</p>' +
-        '<p>Please upload all checklist documents, then submit it for Level 2 approval.</p>' +
+      await sendMailGraph(to, 'Documents needed — ' + assetId + ' (before ' + before + ' approval)',
+        '<p>Asset ID <strong>' + escapeHtml(assetId) + '</strong> has passed ' + passed + ' approval.</p>' +
+        '<p>Please upload all checklist documents, then submit it for ' + before + ' approval.</p>' +
         '<p><a href="' + link + '">Open the document checklist</a></p>');
     }catch(err){ console.error('Documents-needed email failed', err); }
   };
@@ -23331,16 +23363,22 @@ async function graphFetchAll(path){
     const s = (await readSignoffs())[assetId];
     return { submitted:true, signed:!!(s && s.submittedAt === m.submission.submittedAt), signoff:s, submittedAt:m.submission.submittedAt };
   }
-  /* '' when Level 2 may approve, else the reason. */
-  window.adocsL2Gate = async function(assetId){
+  /* '' when this approval may go ahead, else the reason. Normal flow: Level 2 needs the sign-off. Signed-first flow: Level 3 needs it. */
+  window.adocsGate = async function(group, status, idArg){
+    if(status !== gateStage(group)) return '';
+    const assetId = idArg || group.assetId, who = status === STATUS_PENDING_3 ? 'Level 3' : 'Level 2';
     const st = await signoffState(assetId);
     if(!st.submitted) return 'No documents have been submitted for ' + assetId + ' yet. Use "Reopen for BD documents" so BD can upload them.';
-    if(!st.signed) return 'Level 3 or Super Admin has not signed off the documents for ' + assetId + ' yet.';
+    if(!st.signed) return 'Level 3 or Super Admin has not signed off the documents for ' + assetId + ' yet, so ' + who + ' cannot approve.';
     return '';
   };
+  window.adocsL2Gate = async function(assetId){
+    const g = buildAllAssetGroups().find(x => x.assetId === assetId);
+    return g ? window.adocsGate(g, STATUS_PENDING_2) : '';
+  };
   async function setSignoff(on){
-    if(!S || !canSignOff() || assetGroupStatus(S.group) !== STATUS_PENDING_2) return;
-    if(!confirm(on ? 'Mark the documents of ' + S.assetId + ' as checked?\n\nLevel 2 can then approve it.' : 'Remove the sign-off for ' + S.assetId + '?')) return;
+    if(!S || !canSignOff() || assetGroupStatus(S.group) !== gateStage(S.group)) return;
+    if(!confirm(on ? 'Mark the documents of ' + S.assetId + ' as checked?\n\n' + (signFirst(S.group) ? 'Level 3' : 'Level 2') + ' can then approve it.' : 'Remove the sign-off for ' + S.assetId + '?')) return;
     busy = true; render();
     try{
       const m = await readManifest(S.folder);
@@ -23350,7 +23388,7 @@ async function graphFetchAll(path){
       else delete all[S.assetId];
       await writeSignoffs(all);
       S.signoff = await signoffState(S.assetId);
-      ropsShowStatus('adocs-status', on ? 'Documents marked as checked. Level 2 can now approve.' : 'Sign-off removed.', true);
+      ropsShowStatus('adocs-status', on ? 'Documents marked as checked. ' + (signFirst(S.group) ? 'Level 3' : 'Level 2') + ' can now approve.' : 'Sign-off removed.', true);
     }catch(err){ console.error(err); ropsShowStatus('adocs-status', 'Could not save the sign-off: ' + err.message, false); }
     busy = false; render();
   }
