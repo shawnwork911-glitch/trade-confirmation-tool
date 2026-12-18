@@ -22795,7 +22795,7 @@ async function graphFetchAll(path){
   /* ---------- SharePoint ---------- */
   async function listChildren(driveId, path){
     const out = [];
-    let next = '/drives/' + driveId + '/root:/' + ropsEncodePath(path) + ':/children?$select=id,name,webUrl,file,folder&$top=999';
+    let next = '/drives/' + driveId + '/root:/' + ropsEncodePath(path) + ':/children?$select=id,name,webUrl,file,folder,lastModifiedDateTime&$top=999';
     try{
       while(next){
         const data = await graphFetch(next);
@@ -23026,7 +23026,9 @@ async function graphFetchAll(path){
   const agrNeeded = g => !signFirst(g) && hasAgrTpl(g) && assetGroupStatus(g) === STATUS_PENDING_2;
   const canAgreement = g => agrNeeded(g) && (currentUserRole === 'admin2' || currentUserRole === 'superadmin');
   async function loadAgr(st, folder){ try{ return (await listChildren(st.driveId, st.root + '/' + folder + '/' + AGR)).filter(x => x.file); }catch(e){ console.warn('agreement files not read', e); return []; } }
-  const canSendAppendix = g => signFirst(g) && assetGroupStatus(g) === STATUS_PENDING_3 && (currentUserRole === 'superadmin' || currentUserRole === 'admin3');
+  const canReturnDocs = g => assetGroupStatus(g) === STATUS_PENDING_3 && (currentUserRole === 'superadmin' || currentUserRole === 'admin3');
+  const canSendAppendix = g => false;   // BD prepares the addendum appendix now (see canMakeAppendix); Ops/Level 3 no longer sends one
+  const canMakeAppendix = g => !!(S && S.manifest && S.manifest.appendix && S.manifest.appendix.status === 'sent' && S.manifest.appendix.byBd) && canUpload(g);
 /* ---------- Appendix 1 generator (Level 3): fills the Individual Contract + project table from the deal ---------- */
 const APPX_TPL_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const APPX_FUEL = { SLR:'Solar PV', SHY:'Small Hydro', LHY:'Large Hydro', BGS:'Biogas' };
@@ -23202,7 +23204,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     '<h3>Project table</h3><div style="overflow:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr>' + devCols.map(c => '<th style="text-align:left;padding:2px 4px;">' + c[1] + '</th>').join('') + '</tr></thead><tbody>' +
     d.devices.map((dv, i) => '<tr>' + devCols.map(c => '<td style="padding:2px 4px;"><input type="text" data-ad="' + i + '.' + c[0] + '" value="' + esc(dv[c[0]]) + '" style="width:100%;min-width:' + (c[0] === 'addr' || c[0] === 'owner' ? 160 : 90) + 'px;"></td>').join('') + '</tr>').join('') + '</tbody></table></div>' +
     '<p id="adocs-appx-ed-msg" class="card-note" style="color:#d32f2f;"></p>' +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + (opts.full ? '<button type="button" id="adocs-appx-ed-use">Download Word</button>' : '<button type="button" class="secondary" id="adocs-appx-ed-dl">Download Word to check</button><button type="button" id="adocs-appx-ed-use">Approve and attach</button>') + '</div></div>';
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + (opts.full ? '<button type="button" id="adocs-appx-ed-use">Download Word</button>' : '<button type="button" class="secondary" id="adocs-appx-ed-dl">Download Word to check</button><button type="button" id="adocs-appx-ed-use">' + (opts.useLabel || 'Approve and attach') + '</button>') + '</div></div>';
   document.body.appendChild(el);
   const collect = () => {
     const out = { fields:{}, devices:d.devices.map(x => Object.assign({}, x)) };
@@ -23247,6 +23249,14 @@ function appxOpenEditor(g, assetId, onUse, opts){
     let h = '';
     if(a){
       const sent = a.status === 'sent';
+      if(a.byBd){
+        h += '<div class="card" style="border-left:4px solid #ed6c02;"><h3 style="margin-top:0;">Addendum appendix required</h3><p class="card-note" style="margin-top:0;white-space:pre-wrap;">' +
+          esc(sent ? 'Level 3 found the agreement information is wrong (' + (a.sentBy || '') + ', ' + String(a.sentAt || '').slice(0, 10) + ').\nBD: prepare the addendum appendix below, download it, share it with the asset owner to sign, upload the signed copy, then submit for Level 3. Level 3 cannot proceed until the signed addendum appendix is uploaded.' : 'Signed addendum appendix uploaded by ' + (a.signedBy || '') + ' on ' + String(a.signedAt || '').slice(0, 10) + '.') +
+          (a.note ? esc('\nLevel 3 comment: ' + a.note) : '') + '</p>' +
+          (sent && editable ? '<button type="button" class="secondary" id="adocs-appx-bd-gen"' + (busy ? ' disabled' : '') + '>Prepare addendum appendix from the deal data</button> <span class="card-note">Fills Appendix 1 from the agreement. Check and correct it, then download the Word file.</span><br>' : '') +
+          '<p style="margin:6px 0 2px;font-weight:600;">Signed addendum appendix</p><ul style="margin:0 0 8px 18px;">' + (signed.map(lk).join('') || '<li>Not uploaded yet</li>') + '</ul>' +
+          (editable ? '<input type="file" id="adocs-appx-signed" accept=".pdf,.docx,.jpg,.jpeg,.png" multiple' + (busy ? ' disabled' : '') + '> <span class="card-note">Upload the signed addendum appendix (PDF, Word or image).</span>' : '') + '</div>';
+      }else
       h += '<div class="card"><h3 style="margin-top:0;">Asset appendix to re-sign</h3><p class="card-note" style="margin-top:0;white-space:pre-wrap;">' +
         esc(sent ? 'Ops found differences between the agreement and the documents and sent a new asset appendix on ' + String(a.sentAt || '').slice(0, 10) + ' (' + (a.sentBy || '') + '). BD: download it, get the asset owner to sign it, upload the signed copy below, then submit for Level 3.' : 'Signed appendix uploaded by ' + (a.signedBy || '') + ' on ' + String(a.signedAt || '').slice(0, 10) + '.') +
         (a.note ? esc('\nOps note: ' + a.note) : '') + '</p>' +
@@ -23401,13 +23411,17 @@ function appxOpenEditor(g, assetId, onUse, opts){
       html += '<div class="card"><p class="card-note" style="margin-top:0;">' + t + '</p>' +
         (canSignOff() && so.submitted ? (so.signed ? '<button type="button" class="secondary" id="adocs-unsign"' + (busy ? ' disabled' : '') + '>Remove sign-off</button>' : '<button type="button" id="adocs-sign"' + (busy ? ' disabled' : '') + '>Mark documents checked</button>') : '') + '</div>';
     }
+    if(S.manifest && S.manifest.returned) html += '<div class="card" style="border-left:4px solid #ed6c02;"><h3 style="margin-top:0;">Sent back by Level 3</h3><p class="card-note" style="margin-top:0;white-space:pre-wrap;">' + esc((S.manifest.returned.by || '') + ' on ' + String(S.manifest.returned.at || '').slice(0, 16).replace('T', ' ') + ':\n' + (S.manifest.returned.comment || '')) + '\n\nUpload or replace the documents, then submit again. It cannot go back to Level 3 until at least one document has been uploaded or replaced.</p></div>';
+    if(canReturnDocs(g)) html += '<div class="card"><p class="card-note" style="margin-top:0;">Documents reviewed and not right? Send them back to BD with a comment. BD must upload or replace the documents before it returns to Level 3.</p><button type="button" class="secondary" id="adocs-return"' + (busy ? ' disabled' : '') + '>Send documents back to BD</button></div>';
     html += agreementHtml(g, status);
     html += appendixHtml(g, status, editable);
     html += g.rows.map((r, i) => deviceHtml(g, i, editable)).join('');
     if(editable){
       const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]) })).filter(x => x.miss.length);
       const dup = duplicateCodes(g);
-      const problems = incomplete.map(x => 'Device ' + (x.i + 1) + ': ' + x.miss.join(', ')).concat(dup.length ? ['Two devices use the same code: ' + dup.join(', ')] : []).concat(S.manifest.appendix && S.manifest.appendix.status === 'sent' ? ['Signed asset appendix not uploaded yet'] : []);
+      const ret = S.manifest && S.manifest.returned;
+      const changedSince = ret ? Object.keys(S.files || {}).some(k => (S.files[k] || []).some(f => String(f.lastModifiedDateTime || '') > String(ret.at || ''))) : true;
+      const problems = (ret && !changedSince ? ['Level 3 sent the documents back: upload or replace the documents they asked for'] : []).concat(incomplete.map(x => 'Device ' + (x.i + 1) + ': ' + x.miss.join(', '))).concat(dup.length ? ['Two devices use the same code: ' + dup.join(', ')] : []).concat(S.manifest.appendix && S.manifest.appendix.status === 'sent' ? [S.manifest.appendix.byBd ? 'Signed addendum appendix not uploaded yet' : 'Signed asset appendix not uploaded yet'] : []);
       html += '<div class="card">' + (problems.length ? '<p class="card-note" style="margin-top:0;white-space:pre-wrap;">Still needed before Level 3 is triggered:\n' + esc(problems.join('\n')) + '</p>' : '<p class="card-note" style="margin-top:0;">All required documents are uploaded.</p>') +
         '<button type="button" id="adocs-submit"' + (problems.length || busy ? ' disabled' : '') + '>' + (status === STATUS_PENDING_2 ? 'Submit documents' : 'Submit for ' + (String(v[g.mc.approvedBy2] || '').trim() ? 'Level 3' : 'Level 2') + ' approval') + '</button></div>';
     }
@@ -23547,6 +23561,55 @@ function appxOpenEditor(g, assetId, onUse, opts){
     S = null; render();
   }
 
+  async function returnToBd(){
+    if(!S || !canReturnDocs(S.group)) return;
+    const comment = prompt('Send the documents of ' + S.assetId + ' back to BD?\n\nWhat is wrong or missing? BD sees this comment and must upload or replace the documents before it returns to Level 3.', '');
+    if(comment === null) return;
+    if(!comment.trim()){ ropsShowStatus('adocs-status', 'A comment is required so BD knows what to fix.', false); return; }
+    const agrWrong = confirm('Is the AGREEMENT INFORMATION wrong?\n\nOK = yes: BD must also prepare the addendum appendix, get the asset owner to sign it and upload the signed copy before Level 3 can proceed.\nCancel = no: only the documents are wrong.');
+    let done = false;
+    await change('Sending back to BD…', async () => {
+      await ensureFreshAssetWorkbookSession();
+      const live = await findAssetRowGroupLive(S.assetId);
+      if(!live || assetGroupStatus(live) !== STATUS_PENDING_3) throw new Error('This agreement changed. Please reopen it and try again.');
+      const mc = live.mc, first = live.rows[0].values[0];
+      const nowIso = new Date().toISOString();
+      S.manifest.returned = { by: currentAccount.username, at: nowIso, comment: comment.trim(), agreementWrong: agrWrong };
+      if(agrWrong) S.manifest.appendix = { status:'sent', byBd:true, sentBy: currentAccount.username, sentAt: nowIso, note: comment.trim(), files: [] };
+      delete S.manifest.submission;
+      await writeManifest();
+      try{ await graphFetch('/drives/' + S.store.driveId + '/root:/' + ropsEncodePath(S.store.root + '/' + S.folder + '/' + SIGNOFF_FILE), { method:'DELETE' }); }catch(e){}
+      let entry = 'Documents sent back to BD by Level 3 on ' + auditTimestampLabel() + ' by ' + currentAccount.username + (agrWrong ? ' (agreement information wrong: signed addendum appendix required from BD)' : '') + '\nComment: ' + comment.trim();
+      const prior = String(first[mc.description] || '').trim();
+      let history = prior ? prior + '\n\n---\n\n' + entry : entry;
+      if(history.length > EDIT_HISTORY_MAX_CHARS) history = trimEditHistoryToFit(history, EDIT_HISTORY_MAX_CHARS);
+      for(let i = 0; i < live.rows.length; i++){
+        const values = cloneRowValues(live.rows[i].values[0]);
+        values[mc.status] = STATUS_PENDING_DOCS;
+        if(i === 0) values[mc.description] = history;
+        await updateTableRow(live.tableName, live.rows[i].index, values);
+      }
+      done = true;
+      await loadAllAssetLogTables();
+      S.group = await findAssetRowGroupLive(S.assetId);
+      try{
+        const v = S.group.rows[0].values[0], g2 = S.group;
+        const to = Array.from(new Set([String(v[g2.mc.submittedBy] || ''), bdInChargeEmail(v[g2.mc.bdInCharge]) || ''].map(e => e.trim().toLowerCase()).filter(Boolean)));
+        const link = location.origin + location.pathname + '?assetdocs=' + encodeURIComponent(S.assetId);
+        if(to.length){
+          addNotification(to, 'approval_needed', S.assetId, 'Asset ' + S.assetId + ': Level 3 sent the documents back — upload or replace them.', {}).catch(()=>{});
+          await sendMailGraph(to, 'Documents sent back by Level 3 — ' + S.assetId,
+            '<p>Level 3 reviewed the documents for Asset ID <strong>' + escapeHtml(S.assetId) + '</strong> and sent them back.</p>' +
+            '<p>Comment: ' + escapeHtml(comment.trim()) + '</p>' + (agrWrong ? '<p><strong>The agreement information is wrong.</strong> Please prepare the addendum appendix in the document checklist, download it, share it with the asset owner to sign, and upload the signed copy. Level 3 cannot proceed until the signed addendum appendix is uploaded.</p>' : '') +
+            '<p>Please upload or replace the documents and submit again. It goes back to Level 3 only after at least one document has been uploaded or replaced.</p>' +
+            '<p><a href="' + link + '">Open the document checklist</a></p>');
+        }
+      }catch(err){ console.warn('BD not notified', err); }
+      refreshAssetQueueAndHistoryUi();
+      return 'Sent back to BD. They must upload or replace the documents' + (agrWrong ? ' and upload the signed addendum appendix' : '') + ' before it returns to Level 3.';
+    }, { allow: canReturnDocs });
+  }
+
   async function reopenForDocs(){
     if(!S || !canReopen(S.group)) return;
     const reason = prompt('Reopen ' + S.assetId + ' for the BD user to complete the documents?\n\nOptional note for the BD user:', '');
@@ -23677,6 +23740,12 @@ function appxOpenEditor(g, assetId, onUse, opts){
       if(bad) throw new Error('Some required documents are still missing.');
       if(S.manifest.appendix && S.manifest.appendix.status === 'sent') throw new Error('Upload the signed asset appendix first.');
       S.manifest.details = submissionOf(g, S.manifest, S.assetId);
+      if(S.manifest.returned){
+        const ra = String(S.manifest.returned.at || '');
+        if(!Object.keys(S.files).some(k => (S.files[k] || []).some(f => String(f.lastModifiedDateTime || '') > ra))) throw new Error('Level 3 sent the documents back. Upload or replace at least one document before submitting again.');
+        S.manifest.returnedHistory = (S.manifest.returnedHistory || []).concat([Object.assign({ resolvedAt: new Date().toISOString() }, S.manifest.returned)]);
+        delete S.manifest.returned;
+      }
       S.manifest.submittedBy = S.manifest.details.updatedBy; S.manifest.submittedAt = S.manifest.details.updatedAt;
       S.manifest.submission = { submittedAt: S.manifest.submittedAt, submittedBy: S.manifest.submittedBy };
       await writeManifest();
@@ -23957,6 +24026,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(!S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
     if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
+    if(b.id === 'adocs-return'){ returnToBd(); return; }
     if(b.id === 'adocs-appx-send'){ sendAppendix(); return; }
     if(b.id === 'adocs-agr-gen'){
       if(!S || !canAgreement(S.group)) return;
@@ -23964,6 +24034,11 @@ function appxOpenEditor(g, assetId, onUse, opts){
         const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         saveAgreementDraft(file);
       }, { full:true });
+      return;
+    }
+    if(b.id === 'adocs-appx-bd-gen'){
+      if(!S || !canMakeAppendix(S.group)) return;
+      appxOpenEditor(S.group, S.assetId, file => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); ropsShowStatus('adocs-status', 'Addendum appendix downloaded (' + file.name + '). Share it with the asset owner to sign, then upload the signed copy.', true); }, { useLabel:'Download Word' });
       return;
     }
     if(b.id === 'adocs-appx-gen'){
