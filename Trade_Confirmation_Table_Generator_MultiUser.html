@@ -1312,9 +1312,12 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
   .od-stage p.docx-num-7-1{counter-reset:docx-num-7-0 1 docx-num-7-2 0;}
   #tab-panel-asset > .asx-view{display:none;}
   #tab-panel-asset[data-asx="docs"] > :not(.asx),
+  #tab-panel-asset[data-asx="review"] > #asx-nav, #tab-panel-asset[data-asx="sf02"] > #asx-nav{display:none !important;}
+  #tab-panel-asset[data-asx="review"] > :not(.asx),
   #tab-panel-asset[data-asx="sf02"] > :not(.asx),
   #tab-panel-asset[data-asx="od"] > :not(.asx){display:none !important;}
   #tab-panel-asset[data-asx="docs"] > #asx-docs,
+  #tab-panel-asset[data-asx="review"] > #asx-review,
   #tab-panel-asset[data-asx="sf02"] > #asx-sf02,
   #tab-panel-asset[data-asx="od"] > #asx-od{display:flex;flex-direction:column;gap:18px;}
   html.desk-tab-asset.asx-noform #asset-reset-btn, html.desk-tab-asset.asx-noform #asset-draft-status{display:none !important;}
@@ -1394,6 +1397,8 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
     <div class="grp">Review</div>
     <button type="button" id="tab-btn-confirmations" data-tab="confirmations"><span class="ico">&#10003;</span>Confirmations</button>
     <button type="button" id="tab-btn-analysis" data-tab="analysis"><span class="ico">&#9636;</span>Analysis</button>
+    <button type="button" id="tab-btn-docreview" data-tab="docreview" style="display:none;"><span class="ico">&#9776;</span>Document Review</button>
+    <button type="button" id="tab-btn-sf02" data-tab="sf02review" style="display:none;"><span class="ico">&#9998;</span>SF-02 Form Review</button>
     <div class="grp">Admin</div>
     <button type="button" id="tab-btn-redemption" data-tab="redemption"><span class="ico">&#8645;</span>Redemption Form</button>
     <button type="button" id="tab-btn-usermgmt" data-tab="usermgmt" style="display:none;"><span class="ico">&#9786;</span>User Management</button>
@@ -1462,14 +1467,13 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
   <div id="asx-nav" class="asx">
     <button type="button" class="rops-mode-btn active" data-asx="form">Agreement</button>
     <button type="button" class="rops-mode-btn" data-asx="docs">Document Checklists</button>
-    <button type="button" class="rops-mode-btn" data-asx="sf02" style="display:none;">SF-02 Form Review</button>
     <button type="button" class="rops-mode-btn" data-asx="od">Owner Declaration</button>
   </div>
   <div id="asx-docs" class="asx asx-view">
     <div class="card">
       <div class="card-title-row">
         <p class="card-title">Asset documents</p>
-        <button type="button" class="secondary small-btn" id="adocs-refresh">Refresh</button>
+        <span><button type="button" class="secondary small-btn" id="adocs-back" style="display:none;">&larr; Document Review</button> <button type="button" class="secondary small-btn" id="adocs-refresh">Refresh</button></span>
       </div>
       <label for="adocs-pick">Agreement</label>
       <select id="adocs-pick"></select>
@@ -1477,6 +1481,21 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
       <div class="rops-status" id="adocs-status"></div>
     </div>
     <div id="adocs-body"></div>
+  </div>
+  <div id="asx-review" class="asx asx-view">
+    <div class="card">
+      <div class="card-title-row">
+        <p class="card-title">Document review</p>
+        <button type="button" class="secondary small-btn" id="adrv-refresh">Refresh</button>
+      </div>
+      <p class="card-note" style="margin-top:0;">All agreements in the documents stage at a glance. Click Open to see an agreement’s checklist. Check results are automated and can be wrong.</p>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+        <label style="margin:0;">Status <select id="adrv-status"><option value="">All</option></select></label>
+        <label style="margin:0;display:flex;gap:6px;align-items:center;"><input type="checkbox" id="adrv-attn" style="width:auto;"> Needs attention only</label>
+        <span class="card-note" id="adrv-count" style="margin:0;"></span>
+      </div>
+      <div id="adrv-body" style="overflow-x:auto;"></div>
+    </div>
   </div>
   <div id="asx-sf02" class="asx asx-view">
     <div class="rops-head">
@@ -3012,6 +3031,7 @@ function setActiveTab(tab){
   if(isRedemption) renderRedemptionTab();
   currentTab = tab;
   if(isAsset && window.adocsOnTabShown) window.adocsOnTabShown();
+  if(window.adocsSyncNav) window.adocsSyncNav(tab);
 }
 document.getElementById('tab-btn-form').addEventListener('click', ()=> setActiveTab('form'));
 document.getElementById('tab-btn-carboncredit').addEventListener('click', ()=> setActiveTab('carboncredit'));
@@ -3249,7 +3269,7 @@ function applyRoleUi(){
   document.getElementById('tab-btn-form').style.display = isUserRole ? 'inline-block' : 'none';
   document.getElementById('tab-btn-carboncredit').style.display = isUserRole ? 'inline-block' : 'none';
   const assetRoleTab = document.getElementById('tab-btn-asset');
-  if(assetRoleTab) assetRoleTab.style.display = isUserRole || currentUserRole === 'admin3' || currentUserRole === 'admin2' ? 'inline-block' : 'none';
+  if(assetRoleTab) assetRoleTab.style.display = isUserRole ? 'inline-block' : 'none';
   setActiveTab(isUserRole ? 'form' : 'confirmations');
   const isSuperadmin = currentUserRole === 'superadmin';
   document.getElementById('tab-btn-usermgmt').style.display = isSuperadmin ? 'inline-block' : 'none';
@@ -23431,23 +23451,107 @@ async function graphFetchAll(path){
   window.adocsOpen = assetId => { setActiveTab('asset'); open(assetId); };
 
   /* ---------- sub-tabs inside the Asset tab ---------- */
+  const isReviewer = () => ['admin2', 'admin3', 'superadmin'].includes(currentUserRole);
+  /* ---------- Document Review: every agreement in the documents stage, one row each ---------- */
+  const reviewCache = {}; let reviewSeq = 0;
+  async function reviewInfo(g){
+    const assetId = g.assetId, st = await storeForGroup(g);
+    const rk = rootKidsBy[st.root];
+    if(!rk || Date.now() - rk.at > 120000) rootKidsBy[st.root] = { at: Date.now(), kids: await listChildren(st.driveId, st.root) };
+    const kids = rootKidsBy[st.root].kids, num = assetIdRunningNumber(assetId);
+    const dir = kids.find(k => k.folder && k.name === ropsSafeFolderPart(assetId)) || kids.find(k => k.folder && /^A[A-Z]*\d+-\d{3}$/.test(k.name) && num && assetIdRunningNumber(k.name) === num);
+    const out = { started:false, submitted:false, n:null, so:'', appx:'', url: dir ? dir.webUrl : '' };
+    if(!dir) return out;
+    const m = await readManifest(dir.name, st);
+    out.started = !!m.details; out.submitted = !!m.submission;
+    if(m.appendix) out.appx = m.appendix.status === 'sent' ? 'With BD to sign' : 'Signed, uploaded';
+    const c = await readCheck(dir.name, st);
+    if(c){ const n = { Match:0, Mismatch:0, "Can't read":0, 'Not uploaded yet':0 }; (c.devices || []).forEach(d => (d.items || []).forEach(it => { if(it.result in n) n[it.result]++; })); out.n = n; out.checkedAt = c.checkedAt; }
+    if(out.submitted){ const s = await readSignoff(dir.name, st); out.so = s && s.submittedAt === m.submission.submittedAt ? 'Signed off by ' + s.by : 'Waiting for sign-off'; }
+    return out;
+  }
+  function reviewRowHtml(g, info){
+    const status = assetGroupStatus(g), sf = signFirst(g), v = g.rows[0].values[0];
+    const bd = String(v[g.mc.bdInCharge] || '').trim();
+    let docs = '<span class="card-note" style="margin:0;">Loading…</span>', chk = '', so = '', appx = '';
+    if(info){
+      docs = info.submitted ? 'Submitted' : info.started ? 'Partly uploaded' : 'Not started';
+      if(info.n){ const n = info.n; chk = [n.Mismatch ? '<span class="adocs-res bad">' + n.Mismatch + ' mismatch' + (n.Mismatch > 1 ? 'es' : '') + '</span>' : '', n["Can't read"] ? '<span class="adocs-res warn">' + n["Can't read"] + " can't read</span>" : '', n['Not uploaded yet'] ? '<span class="adocs-res warn">' + n['Not uploaded yet'] + ' not uploaded</span>' : '', n.Match ? '<span class="adocs-res ok">' + n.Match + ' match</span>' : ''].filter(Boolean).join(' '); }
+      else chk = '<span class="card-note" style="margin:0;">Not checked yet</span>';
+      so = esc(info.so || '—'); appx = esc(info.appx || '—');
+    }
+    return '<tr data-id="' + esc(g.assetId) + '"><td>' + esc(g.assetId) + '</td><td>' + esc(assetCounterparty(g)) + '</td><td>' + esc(bd) + '</td><td>' + esc(status) + '</td>' +
+      '<td>' + (sf ? '<strong style="color:#d32f2f;">Special case</strong>' : 'Standard') + '</td><td>' + docs + '</td><td>' + chk + '</td><td>' + so + '</td><td>' + appx + '</td>' +
+      '<td><button type="button" class="small-btn" data-open="' + esc(g.assetId) + '">Open</button></td></tr>';
+  }
+  function reviewAttention(g, info){
+    if(!info) return false;
+    const n = info.n || {};
+    return !!(n.Mismatch || n["Can't read"] || (info.submitted && info.so === 'Waiting for sign-off') || info.appx === 'With BD to sign');
+  }
+  function reviewRender(){
+    const body = $('adrv-body'); if(!body) return;
+    const want = $('adrv-status').value, attn = $('adrv-attn').checked;
+    let groups = buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && BADGE_STATUSES().includes(assetGroupStatus(g)) && canSeeAgreement(g));
+    const opts = Array.from(new Set(groups.map(assetGroupStatus)));
+    const sel = $('adrv-status'); if(sel.options.length - 1 !== opts.length){ sel.innerHTML = '<option value="">All</option>' + opts.map(s => '<option value="' + esc(s) + '"' + (s === want ? ' selected' : '') + '>' + esc(s) + '</option>').join(''); }
+    if(want) groups = groups.filter(g => assetGroupStatus(g) === want);
+    if(attn) groups = groups.filter(g => reviewAttention(g, reviewCache[g.assetId]));
+    const order = BADGE_STATUSES();
+    groups.sort((a, b) => order.indexOf(assetGroupStatus(a)) - order.indexOf(assetGroupStatus(b)) || String(a.assetId).localeCompare(String(b.assetId)));
+    $('adrv-count').textContent = groups.length + ' agreement(s)';
+    body.innerHTML = groups.length ? '<table class="adocs-check"><thead><tr><th>Asset ID</th><th>Company</th><th>BD</th><th>Status</th><th>Route</th><th>Documents</th><th>Check</th><th>Sign-off</th><th>Appendix</th><th></th></tr></thead><tbody>' + groups.map(g => reviewRowHtml(g, reviewCache[g.assetId])).join('') + '</tbody></table>' : '<p class="card-note">Nothing in the documents stage.</p>';
+  }
+  async function reviewLoad(force){
+    if(!$('adrv-body')) return;
+    if(force){ Object.keys(reviewCache).forEach(k => delete reviewCache[k]); Object.keys(rootKidsBy).forEach(k => delete rootKidsBy[k]); }
+    const seq = ++reviewSeq;
+    reviewRender();
+    const todo = buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && BADGE_STATUSES().includes(assetGroupStatus(g)) && canSeeAgreement(g) && !reviewCache[g.assetId]);
+    let next = 0;
+    const worker = async () => {
+      while(next < todo.length && seq === reviewSeq){
+        const g = todo[next++];
+        try{ reviewCache[g.assetId] = await reviewInfo(g); }
+        catch(err){ console.warn('review row failed', g.assetId, err); reviewCache[g.assetId] = { started:false, submitted:false, n:null, so:'Could not read', appx:'' }; }
+        if(seq === reviewSeq) reviewRender();
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+  }
   function show(name, quiet){
     const panel = $('tab-panel-asset'); if(!panel) return;
     if(name === 'form' && !canBuildAgreement()) name = 'docs';
     if(name === 'sf02' && !isSf02Reviewer()) name = 'docs';
+    if(name === 'review' && !isReviewer()) name = 'docs';
     sub = name;
     panel.setAttribute('data-asx', name);
     document.documentElement.classList.toggle('asx-noform', name !== 'form');
     document.querySelectorAll('#asx-nav button').forEach(b => {
       b.classList.toggle('active', b.dataset.asx === name);
       if(b.dataset.asx === 'form') b.style.display = canBuildAgreement() ? '' : 'none';
-      if(b.dataset.asx === 'sf02') b.style.display = isSf02Reviewer() ? '' : 'none';
+      if(b.dataset.asx === 'docs') b.style.display = (currentUserRole === 'admin2' || currentUserRole === 'admin3') ? 'none' : '';
     });
     if(!quiet && name === 'docs'){ if(S) open(S.assetId); else render(); }
     if(name === 'sf02' && window.sf2rRefresh) window.sf2rRefresh(true);
+    if(name === 'review') reviewLoad(false);
+    const back = $('adocs-back'); if(back) back.style.display = (name === 'docs' && (currentUserRole === 'admin2' || currentUserRole === 'admin3')) ? '' : 'none';
+    if(window.adocsSyncNav) window.adocsSyncNav('asset');
   }
   window.adocsShow = show;
-  window.adocsOnTabShown = () => show(sub, true);
+  window.adocsSyncNav = tab => {
+    const onAsset = tab === 'asset', set = (id, on) => { const el = $(id); if(el) el.classList.toggle('active', !!on); };
+    const r = $('tab-btn-docreview'), s = $('tab-btn-sf02');
+    if(r) r.style.display = isReviewer() ? 'inline-block' : 'none';
+    if(s) s.style.display = isSf02Reviewer() ? 'inline-block' : 'none';
+    set('tab-btn-docreview', onAsset && sub === 'review'); set('tab-btn-sf02', onAsset && sub === 'sf02');
+    if(onAsset && (sub === 'review' || sub === 'sf02')) set('tab-btn-asset', false);
+  };
+  if($('tab-btn-docreview')) $('tab-btn-docreview').addEventListener('click', () => { forceSub = 'review'; setActiveTab('asset'); });
+  if($('tab-btn-sf02')) $('tab-btn-sf02').addEventListener('click', () => { forceSub = 'sf02'; setActiveTab('asset'); });
+  $('adocs-back').addEventListener('click', () => { forceSub = 'review'; setActiveTab('asset'); });
+  let forceSub = '';
+  window.adocsOnTabShown = () => { const f = forceSub; forceSub = ''; show(f || ((sub === 'review' || sub === 'sf02') ? (canBuildAgreement() ? 'form' : 'docs') : sub), true); };
   window.adocsTryOpenFromUrl = function(){
     if(urlOpened) return;
     const id = new URLSearchParams(location.search).get('assetdocs');
@@ -23461,6 +23565,10 @@ async function graphFetchAll(path){
   /* ---------- events ---------- */
   $('asx-nav').addEventListener('click', e => { const b = e.target.closest('[data-asx]'); if(b) show(b.dataset.asx); });
   $('adocs-pick').addEventListener('change', e => open(e.target.value));
+  $('adrv-refresh').addEventListener('click', () => reviewLoad(true));
+  $('adrv-status').addEventListener('change', reviewRender);
+  $('adrv-attn').addEventListener('change', reviewRender);
+  $('adrv-body').addEventListener('click', e => { const b = e.target.closest('button[data-open]'); if(!b) return; show('docs', true); open(b.dataset.open); });
   $('adocs-refresh').addEventListener('click', async () => {
     try{ await loadAllAssetLogTables(); }catch(err){ console.warn(err); }
     if(S) open(S.assetId); else render();
