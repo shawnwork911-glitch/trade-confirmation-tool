@@ -1461,7 +1461,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
 
   <div id="asx-nav" class="asx">
     <button type="button" class="rops-mode-btn active" data-asx="form">Agreement</button>
-    <button type="button" class="rops-mode-btn" data-asx="docs">Documents</button>
+    <button type="button" class="rops-mode-btn" data-asx="docs">Document Checklists</button>
     <button type="button" class="rops-mode-btn" data-asx="sf02" style="display:none;">SF-02 Form Review</button>
     <button type="button" class="rops-mode-btn" data-asx="od">Owner Declaration</button>
   </div>
@@ -1518,6 +1518,11 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
         <button type="button" id="sf2r-pdf-btn">Download PDF</button>
         <button type="button" class="secondary" id="sf2r-word-btn">Download Word (.docx)</button>
         <span class="rops-note">PDF opens your browser's print dialog – choose “Save as PDF” as the destination.</span>
+      </div>
+      <div class="rops-actions" style="margin-top:6px;">
+        <button type="button" class="secondary" id="sf2r-archive-btn">Archive final PDF &amp; clear from list</button>
+        <input type="file" id="sf2r-archive-file" accept=".pdf,.docx" style="display:none;">
+        <span class="rops-note">After Ops confirm everything: save the PDF, then pick it here. It is stored in “SF-02 Form Review / Completed” and this request is removed from the list.</span>
       </div>
       <div class="rops-status" id="sf2r-action-status"></div>
     </div>
@@ -20059,7 +20064,7 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
       '</td>' +
       '<td style="padding:6px;white-space:nowrap;">' +
         '<button type="button" class="secondary asset-history-view-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;">View</button>' +
-        (!isPendingAssetId(g.assetId) && status !== STATUS_PENDING_1 && status !== STATUS_REVERTED_1 && status !== STATUS_REJECTED ? ' <button type="button" class="secondary asset-history-docs-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;">' + (status === STATUS_PENDING_DOCS && (isOwner || currentUserRole === 'superadmin') ? 'Upload documents' : 'Documents') + '</button>' + window.adocsBadgeHtml(g.assetId, status) : '') +
+        (!isPendingAssetId(g.assetId) && status !== STATUS_PENDING_1 && status !== STATUS_REVERTED_1 && status !== STATUS_REJECTED ? ' <button type="button" class="secondary asset-history-docs-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;">' + (status === STATUS_PENDING_DOCS && (isOwner || currentUserRole === 'superadmin') ? 'Upload documents' : 'Document Checklist') + '</button>' + window.adocsBadgeHtml(g.assetId, status) : '') +
         (canApprove ? ' <button type="button" class="secondary asset-history-approve-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;">Approve</button>' : '') +
         (canRevert ? ' <button type="button" class="secondary asset-history-revert-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;color:#8a6d1f;border-color:#e8c99a;" title="'+escapeHtml(revertTitle)+'">Revert</button>' : '') +
         (canDecideChange ? ' <button type="button" class="secondary asset-history-approve-change-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;" title="Apply the requested change to this agreement.">Approve change</button>' +
@@ -22145,16 +22150,28 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
   let requests = [], loaded = false, cur = null, f = null, model = null, matchInfo = null, dirty = false;
 
   /* ---------- shared request registry (SharePoint JSON) ---------- */
-  async function readReqs(){
-    const driveId = await ropsResolveBdDrive(), token = await getAccessToken(GRAPH_SCOPES);
-    const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(ropsSharedPath() + '/' + REQ_FILE) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
-    if(res.status === 404) return [];
+  const SF_FOLDER = 'SF-02 Form Review', SF_DONE = SF_FOLDER + '/Completed';
+  async function readReqsAt(driveId, path){
+    const token = await getAccessToken(GRAPH_SCOPES);
+    const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(path) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
+    if(res.status === 404) return null;
     if(!res.ok) throw new Error('Graph ' + res.status + ' reading the SF-02 request list');
     const o = JSON.parse((await res.text()) || '{}');
     return Array.isArray(o.requests) ? o.requests : [];
   }
+  async function readReqs(){
+    const cur = await readReqsAt(await window.adocsLibDrive(), SF_FOLDER + '/' + REQ_FILE);
+    if(cur) return cur;
+    // Not created yet: start from the old shared list (BD Usage) so nothing is lost; the next save writes the new file.
+    try{ const old = await readReqsAt(await ropsResolveBdDrive(), ropsSharedPath() + '/' + REQ_FILE); if(old) return old; }catch(e){ console.warn('Old SF-02 list not read', e); }
+    return [];
+  }
+  async function putSf(folder, name, blob, ctype){
+    const driveId = await window.adocsLibDrive();
+    return ropsGraphBinaryFetch('/drives/' + driveId + '/root:/' + ropsEncodePath(folder + '/' + name) + ':/content', { method:'PUT', body:blob, headers:{ 'Content-Type': ctype || 'application/octet-stream' } });
+  }
   async function writeReqs(list){
-    await ropsUploadBlob(ropsSharedPath(), REQ_FILE, new Blob([JSON.stringify({ requests:list }, null, 2)], { type:'application/json' }), 'application/json');
+    await putSf(SF_FOLDER, REQ_FILE, new Blob([JSON.stringify({ requests:list }, null, 2)], { type:'application/json' }), 'application/json');
   }
   async function mutate(fn){ const list = await readReqs(); const out = fn(list) || list; await writeReqs(out); requests = out; loaded = true; return out; }
   const reqKey = (company, short, num) => ropsNormCompany(company) + '|' + short + num;
@@ -22645,6 +22662,21 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
   $('sf2r-refresh-btn').addEventListener('click', ()=>refresh(true));
   $('sf2r-save-btn').addEventListener('click', save);
   $('sf2r-pdf-btn').addEventListener('click', printPdf);
+  $('sf2r-archive-btn').addEventListener('click', ()=>{ if(!cur) return; $('sf2r-archive-file').value = ''; $('sf2r-archive-file').click(); });
+  $('sf2r-archive-file').addEventListener('change', async e=>{
+    const file = e.target.files && e.target.files[0]; if(!file || !cur) return;
+    if(!/\.(pdf|docx)$/i.test(file.name)){ ropsShowStatus('sf2r-action-status', 'Please pick the final PDF (or Word) file.', false); return; }
+    if(!confirm('Store "' + file.name + '" in SF-02 Form Review / Completed and clear this request (' + cur.facilityName + ') from the SF-02 list?\n\nThe saved form data is deleted from the list.')) return;
+    const b = $('sf2r-archive-btn'); b.disabled = true; const key = cur.key;
+    try{
+      const safe = file.name.replace(/[^A-Za-z0-9 ._-]/g, '_');
+      await putSf(SF_DONE, safe, file, file.type || 'application/pdf');
+      await mutate(list=>list.filter(x=>x.key !== key));
+      cur = null; $('sf2r-review-card').style.display = 'none'; renderRequests();
+      ropsShowStatus('sf2r-list-status', 'Stored "' + safe + '" in SF-02 Form Review / Completed and cleared it from the list.', true);
+    }catch(err){ console.error(err); ropsShowStatus('sf2r-action-status', 'Archive failed (the request is kept): ' + err.message, false); }
+    finally{ b.disabled = false; }
+  });
   $('sf2r-word-btn').addEventListener('click', downloadWord);
   $('sf2r-repull-btn').addEventListener('click', async ()=>{ if(!cur) return; const own = window.adocsAgreementRecord && window.adocsAgreementRecord(cur); await pullList(!!own, true); if(!own) applyPicked(); });
   $('sf2r-close-btn').addEventListener('click', ()=>{ if(dirty && !confirm('Close without saving your changes?')) return; cur = null; dirty = false; $('sf2r-review-card').style.display = 'none'; renderRequests(); });
@@ -22710,6 +22742,7 @@ async function graphFetchAll(path){
     if(!hit) throw new Error('Could not find the "' + ASSET_LIBRARY + '" document library on the Operations site.');
     return (assetLibId = hit.id);
   }
+  window.adocsLibDrive = libDrive;
   async function storeForName(bdName){
     const key = String(bdName || '').trim().toLowerCase();
     const root = BD_FOLDERS[key];
@@ -23270,8 +23303,8 @@ async function graphFetchAll(path){
       if(!c) return { cls:'warn', label:'Document check: not run yet', title:'The automated check runs on weekday mornings.' };
       const n = { Mismatch:0, "Can't read":0, Match:0 };
       (c.devices || []).forEach(d => (d.items || []).forEach(it => { if(it.result in n) n[it.result]++; }));
-      if(n.Mismatch) return { cls:'bad', label:'Document check: ' + n.Mismatch + ' mismatch' + (n.Mismatch > 1 ? 'es' : ''), title:'Open the Documents tab for details.' };
-      if(n["Can't read"]) return { cls:'warn', label:'Document check: ' + n["Can't read"] + " can't read", title:'Open the Documents tab for details.' };
+      if(n.Mismatch) return { cls:'bad', label:'Document check: ' + n.Mismatch + ' mismatch' + (n.Mismatch > 1 ? 'es' : ''), title:'Open the Document Checklists tab for details.' };
+      if(n["Can't read"]) return { cls:'warn', label:'Document check: ' + n["Can't read"] + " can't read", title:'Open the Document Checklists tab for details.' };
       return { cls:'ok', label:'Document check: all match', title:'Automated result. Verify before relying on it.' };
     })().catch(err => { console.warn('Document check status failed', err); return null; });
     badgeCache[assetId] = { at: Date.now(), p };
