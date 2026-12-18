@@ -22689,6 +22689,36 @@ async function graphFetchAll(path){
   let S = null;            // open agreement: {assetId, group, folder, manifest, files:{rowUid:[driveItem]}}
   let sub = 'form', busy = false, loadSeq = 0, urlOpened = false;
 
+  /* ---- Where the documents live: each BD's own folder in the "Asset Origination" library, found from the agreement's BD in-charge. ---- */
+  const ASSET_LIBRARY = 'Asset Origination';
+  const BD_FOLDERS = {
+    'addam': '2.MY ASSETS/BD/ADDAM/01_Asset Registration/I-REC',
+    'aston u': '2.MY ASSETS/BD/ASTON/ASTON I-REC',
+    'edmund lam': '2.MY ASSETS/BD/EDMUND/Asset management',
+    'jordan tan': '2.MY ASSETS/BD/Jordan/01_Asset Registration/New Device/Jordan I-REC',
+    'jessie wong': '3.SG ASSETS/BD/JESSIE/01_Jessie Asset Registration',
+    'roseanne png': '3.SG ASSETS/BD/Roseanne/01_Roseanne Asset Registration',
+    'sharon lim': '3.SG ASSETS/BD/SHARON/01_Sharon Asset Registration',
+    'tm lim': '3.SG ASSETS/BD/TSU MAY/01_TM Asset Registration'
+  };
+  let assetLibId = null, CTX = null;   // CTX = { driveId, root } of the open agreement
+  async function libDrive(){
+    if(assetLibId) return assetLibId;
+    if(!siteId) throw new Error('SharePoint site is not connected yet.');
+    const data = await graphFetch('/sites/' + siteId + '/drives');
+    const hit = ((data && data.value) || []).find(d => String(d.name || '').trim().toLowerCase() === ASSET_LIBRARY.toLowerCase());
+    if(!hit) throw new Error('Could not find the "' + ASSET_LIBRARY + '" document library on the Operations site.');
+    return (assetLibId = hit.id);
+  }
+  async function storeForName(bdName){
+    const key = String(bdName || '').trim().toLowerCase();
+    const root = BD_FOLDERS[key];
+    if(!root) throw new Error('No document folder is set up for BD in-charge "' + (bdName || '(none)') + '". Ask an admin to add it.');
+    return { driveId: await libDrive(), root };
+  }
+  const bdNameOfGroup = g => String(g.rows[0].values[0][g.mc.bdInCharge] || '').trim();
+  const storeForGroup = g => storeForName(bdNameOfGroup(g));
+  const groupFor = assetId => buildAllAssetGroups().find(x => x.assetId === assetId);
   const me = () => ((currentAccount && currentAccount.username) || '').toLowerCase();
   const isSf02Reviewer = () => currentUserRole === 'superadmin' || currentUserRole === 'admin3';
   const canSeeAgreement = g => isAdmin || isAssetOwnerEmail(me(), g) || isAssetTaggedViewer(me(), g);
@@ -22719,10 +22749,10 @@ async function graphFetchAll(path){
   /* One folder per Asset ID. An edit can change the ID's type code / device-count
      suffix but never its running number, so an older folder is found by number
      and renamed to the current ID. */
-  async function agreementFolder(assetId, mayRename){
-    const driveId = await ropsResolveBdDrive();
+  async function agreementFolder(assetId, mayRename, st){
+    st = st || CTX; const driveId = st.driveId;
     const want = ropsSafeFolderPart(assetId);
-    const kids = await listChildren(driveId, ROPS_RENAME_ROOT_FOLDER);
+    const kids = await listChildren(driveId, st.root);
     if(kids.some(k => k.folder && k.name === want)) return want;
     const num = assetIdRunningNumber(assetId);
     const old = num && kids.find(k => k.folder && /^A[A-Z]*\d+-\d{3}$/.test(k.name) && assetIdRunningNumber(k.name) === num);
@@ -22732,10 +22762,10 @@ async function graphFetchAll(path){
     return want;
   }
   /* The check results, or null if there are none (or they can't be read). */
-  async function readCheck(folder){
+  async function readCheck(folder, st){
     try{
-      const driveId = await ropsResolveBdDrive(), token = await getAccessToken(GRAPH_SCOPES);
-      const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(ROPS_RENAME_ROOT_FOLDER + '/' + folder + '/' + CHECK) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
+      st = st || CTX; const driveId = st.driveId, token = await getAccessToken(GRAPH_SCOPES);
+      const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(st.root + '/' + folder + '/' + CHECK) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
       return res.ok ? JSON.parse(await res.text()) : null;
     }catch(err){ console.warn('Could not read the document check', err); return null; }
   }
@@ -22752,9 +22782,9 @@ async function graphFetchAll(path){
       })
     };
   }
-  async function readManifest(folder){
-    const driveId = await ropsResolveBdDrive(), token = await getAccessToken(GRAPH_SCOPES);
-    const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(ROPS_RENAME_ROOT_FOLDER + '/' + folder + '/' + MANIFEST) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
+  async function readManifest(folder, st){
+    st = st || CTX; const driveId = st.driveId, token = await getAccessToken(GRAPH_SCOPES);
+    const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(st.root + '/' + folder + '/' + MANIFEST) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
     if(res.status === 404) return { devices:{} };
     if(!res.ok) throw new Error('Graph ' + res.status + ' reading the document record for this agreement');
     const o = JSON.parse((await res.text()) || '{}');
@@ -22764,10 +22794,11 @@ async function graphFetchAll(path){
   async function writeManifest(){
     S.manifest.assetId = S.assetId;
     S.manifest.details = submissionOf(S.group, S.manifest, S.assetId);   // lets the daily check scan partly uploaded assets
-    await ropsUploadBlob(ROPS_RENAME_ROOT_FOLDER + '/' + S.folder, MANIFEST, new Blob([JSON.stringify(S.manifest, null, 2)], { type:'application/json' }), 'application/json');
+    await putBlob(S.store, S.folder, MANIFEST, new Blob([JSON.stringify(S.manifest, null, 2)], { type:'application/json' }), 'application/json');
   }
-  async function uploadFile(folderPath, name, file){
-    const driveId = await ropsResolveBdDrive();
+  async function putBlob(st, folder, name, blob, ctype){ return uploadFile(st.root + '/' + folder, name, new File([blob], name, { type: ctype }), st); }
+  async function uploadFile(folderPath, name, file, st){
+    st = st || CTX; const driveId = st.driveId;
     const path = ropsEncodePath(folderPath + '/' + name);
     if(file.size <= SIMPLE_BYTES){
       return ropsGraphBinaryFetch('/drives/' + driveId + '/root:/' + path + ':/content', { method:'PUT', body:file, headers:{ 'Content-Type': file.type || 'application/octet-stream' } });
@@ -22830,22 +22861,23 @@ async function graphFetchAll(path){
     g.rows.forEach((r, i) => { const c = setupOf(g, i); if(!codeValid(c)) return; const k = c.short + c.num; if(seen[k]) dup.push('SRE_' + k); seen[k] = 1; });
     return dup;
   }
-  async function loadFiles(g, folder, manifest){
-    const driveId = await ropsResolveBdDrive();
+  async function loadFiles(g, folder, manifest, st){
+    st = st || CTX; const driveId = st.driveId;
     const files = {};
     await Promise.all(g.rows.map(async (r, i) => {
       const c = manifest.devices[uidOf(g, i)];
-      files[uidOf(g, i)] = c && codeValid(c) ? (await listChildren(driveId, ROPS_RENAME_ROOT_FOLDER + '/' + folder + '/SRE_' + c.short + c.num)).filter(x => x.file) : [];
+      files[uidOf(g, i)] = c && codeValid(c) ? (await listChildren(driveId, st.root + '/' + folder + '/SRE_' + c.short + c.num)).filter(x => x.file) : [];
     }));
     return files;
   }
   async function loadState(assetId, group){
-    const folder = await agreementFolder(assetId, canUpload(group));
-    const manifest = await readManifest(folder);
-    const files = await loadFiles(group, folder, manifest);
+    const store = await storeForGroup(group); CTX = store;
+    const folder = await agreementFolder(assetId, canUpload(group), store);
+    const manifest = await readManifest(folder, store);
+    const files = await loadFiles(group, folder, manifest, store);
     let signoff = null;
-    if(assetGroupStatus(group) === gateStage(group)){ try{ signoff = await signoffState(assetId); }catch(e){ console.warn('sign-off not read', e); } }
-    return { assetId, group, folder, manifest, files, check: await readCheck(folder), signoff };
+    if(assetGroupStatus(group) === gateStage(group)){ try{ signoff = await signoffState(assetId, group); }catch(e){ console.warn('sign-off not read', e); } }
+    return { assetId, group, folder, store, manifest, files, check: await readCheck(folder, store), signoff };
   }
 
   /* ---------- rendering ---------- */
@@ -22997,7 +23029,7 @@ async function graphFetchAll(path){
     }catch(err){ console.error(err); message = err.message; ok = false; }
     finally{ busy = false; $('adocs-body').classList.remove('busy'); }
     if(S !== state) return;
-    try{ state.files = await loadFiles(state.group, state.folder, state.manifest); }catch(err){ console.error(err); }
+    try{ state.files = await loadFiles(state.group, state.folder, state.manifest, state.store); }catch(err){ console.error(err); }
     render();
     if(message) ropsShowStatus('adocs-status', message, ok); else ropsHideStatus('adocs-status');
   }
@@ -23035,7 +23067,7 @@ async function graphFetchAll(path){
         while(taken.has(name.toLowerCase())) name = ropsBuildFilename(file, storage, ++n, null, c);
         taken.add(name.toLowerCase());
         ropsShowStatus('adocs-status', 'Uploading ' + name + '…', true);
-        await uploadFile(ROPS_RENAME_ROOT_FOLDER + '/' + S.folder + '/SRE_' + c.short + c.num, name, file);
+        await uploadFile(S.store.root + '/' + S.folder + '/SRE_' + c.short + c.num, name, file, S.store);
         items.push(sf2Item(c, category, uid, file, owner));
       }
       try{ await window.sf2rRegisterFromItems(items); }
@@ -23047,8 +23079,7 @@ async function graphFetchAll(path){
     const item = (S.files[card.dataset.uid] || []).find(f => f.id === itemId);
     if(!item || !confirm('Remove ' + item.name + ' from SharePoint?')) return;
     await change('Removing…', async () => {
-      const driveId = await ropsResolveBdDrive();
-      await graphFetch('/drives/' + driveId + '/items/' + itemId, { method:'DELETE' });
+      await graphFetch('/drives/' + S.store.driveId + '/items/' + itemId, { method:'DELETE' });
     });
   }
 
@@ -23067,7 +23098,7 @@ async function graphFetchAll(path){
         ropsShowStatus('adocs-status', 'Reopening ' + (n + 1) + ' of ' + list.length + ' (' + id + ')…', true);
         try{
           let submitted = false;
-          try{ const m = await readManifest(await agreementFolder(id, false)); submitted = !!m.submission; }catch(e){ /* no record = old flow */ }
+          try{ const st = await storeForGroup(list[n]); const m = await readManifest(await agreementFolder(id, false, st), st); submitted = !!m.submission; }catch(e){ /* no record = old flow */ }
           if(submitted){ skipped++; continue; }
           const live = await findAssetRowGroupLive(id);
           if(!live || assetGroupStatus(live) !== STATUS_PENDING_2){ skipped++; continue; }
@@ -23135,7 +23166,7 @@ async function graphFetchAll(path){
     let submitted = false;
     await change('Checking documents…', async () => {
       const g = S.group, fromStatus = assetGroupStatus(g);
-      S.files = await loadFiles(g, S.folder, S.manifest);
+      S.files = await loadFiles(g, S.folder, S.manifest, S.store);
       const bad = g.rows.some((r, i) => missingFor(setupOf(g, i), S.files[uidOf(g, i)]).length) || duplicateCodes(g).length;
       if(bad) throw new Error('Some required documents are still missing.');
       S.manifest.details = submissionOf(g, S.manifest, S.assetId);
@@ -23191,9 +23222,10 @@ async function graphFetchAll(path){
   window.adocsComplete = async function(assetId, mc, rows){
     try{
       const group = { assetId, mc, rows: rows.map(r => ({ values:[r] })) };
-      const folder = await agreementFolder(assetId, true);
-      const manifest = await readManifest(folder);
-      const files = await loadFiles(group, folder, manifest);
+      const st = await storeForName(String(rows[0][mc.bdInCharge] || '').trim());
+      const folder = await agreementFolder(assetId, true, st);
+      const manifest = await readManifest(folder, st);
+      const files = await loadFiles(group, folder, manifest, st);
       const complete = group.rows.every((r, i) => {
         const uid = uidOf(group, i);
         return !!manifest.devices[uid] && !missingFor(setupFrom(manifest, group, i), files[uid]).length;
@@ -23203,7 +23235,7 @@ async function graphFetchAll(path){
         manifest.assetId = assetId;
         manifest.details = submissionOf(Object.assign({ type: (findAssetRowGroupInCache(assetId) || {}).type }, group), manifest, assetId);
         manifest.submission = { submittedAt: manifest.details.updatedAt, submittedBy: manifest.details.updatedBy };
-        await ropsUploadBlob(ROPS_RENAME_ROOT_FOLDER + '/' + folder, MANIFEST, new Blob([JSON.stringify(manifest, null, 2)], { type:'application/json' }), 'application/json');
+        await putBlob(st, folder, MANIFEST, new Blob([JSON.stringify(manifest, null, 2)], { type:'application/json' }), 'application/json');
       }catch(err){ console.warn('Could not save the submitted details', err); }
       return complete;
     }catch(err){ console.warn('Could not check documents', err); return false; }
@@ -23219,19 +23251,22 @@ async function graphFetchAll(path){
   };
   /* ---------- check status badges (list rows, Level 2 approve window, picker) ---------- */
   const badgeCache = {};   // assetId -> { at, p }
-  let rootKids = null, rootKidsAt = 0;
+  const rootKidsBy = {};
   async function checkSummary(assetId){
     const hit = badgeCache[assetId];
     if(hit && Date.now() - hit.at < 120000) return hit.p;
     const p = (async () => {
-      const driveId = await ropsResolveBdDrive();
-      if(!rootKids || Date.now() - rootKidsAt > 120000){ rootKids = await listChildren(driveId, ROPS_RENAME_ROOT_FOLDER); rootKidsAt = Date.now(); }
+      const grp = groupFor(assetId); if(!grp) return null;
+      const st = await storeForGroup(grp), driveId = st.driveId;
+      const rk = rootKidsBy[st.root];
+      if(!rk || Date.now() - rk.at > 120000) rootKidsBy[st.root] = { at: Date.now(), kids: await listChildren(driveId, st.root) };
+      const rootKids = rootKidsBy[st.root].kids;
       const num = assetIdRunningNumber(assetId);
       const dir = rootKids.find(k => k.folder && k.name === ropsSafeFolderPart(assetId)) || rootKids.find(k => k.folder && /^A[A-Z]*\d+-\d{3}$/.test(k.name) && num && assetIdRunningNumber(k.name) === num);
       if(!dir) return null;
-      const m = await readManifest(dir.name);
+      const m = await readManifest(dir.name, st);
       if(!m.details) return null;
-      const c = await readCheck(dir.name);
+      const c = await readCheck(dir.name, st);
       if(!c) return { cls:'warn', label:'Document check: not run yet', title:'The automated check runs on weekday mornings.' };
       const n = { Mismatch:0, "Can't read":0, Match:0 };
       (c.devices || []).forEach(d => (d.items || []).forEach(it => { if(it.result in n) n[it.result]++; }));
@@ -23345,29 +23380,29 @@ async function graphFetchAll(path){
   });
   /* Sign-off: Level 3 or Super Admin marks the submitted documents as checked; Level 2 can approve only after that.
      Stored in the _shared folder (where Level 3 already has edit access): { <assetId>: { by, at, submittedAt } }. A new submit invalidates it. */
-  const SIGNOFF_FILE = '_doc_signoffs.json';
   const canSignOff = () => currentUserRole === 'superadmin' || currentUserRole === 'admin3';
-  async function readSignoffs(){
-    const driveId = await ropsResolveBdDrive(), token = await getAccessToken(GRAPH_SCOPES);
-    const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(ropsSharedPath() + '/' + SIGNOFF_FILE) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
-    if(res.status === 404) return {};
-    if(!res.ok) throw new Error('Graph ' + res.status + ' reading the sign-offs');
-    try{ return JSON.parse((await res.text()) || '{}') || {}; }catch(e){ return {}; }
+  const SIGNOFF_FILE = '_doc_signoff.json';   // in the agreement's own folder: { by, at, submittedAt }
+  async function readSignoff(folder, st){
+    const token = await getAccessToken(GRAPH_SCOPES);
+    const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + st.driveId + '/root:/' + ropsEncodePath(st.root + '/' + folder + '/' + SIGNOFF_FILE) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
+    if(res.status === 404) return null;
+    if(!res.ok) throw new Error('Graph ' + res.status + ' reading the sign-off');
+    try{ return JSON.parse((await res.text()) || 'null'); }catch(e){ return null; }
   }
-  async function writeSignoffs(o){
-    await ropsUploadBlob(ropsSharedPath(), SIGNOFF_FILE, new Blob([JSON.stringify(o, null, 2)], { type:'application/json' }), 'application/json');
-  }
-  async function signoffState(assetId){
-    const m = await readManifest(await agreementFolder(assetId, false));
+  async function signoffState(assetId, group){
+    const grp = group || groupFor(assetId);
+    const st = await storeForGroup(grp);
+    const folder = await agreementFolder(assetId, false, st);
+    const m = await readManifest(folder, st);
     if(!m.submission) return { submitted:false, signed:false };
-    const s = (await readSignoffs())[assetId];
+    const s = await readSignoff(folder, st);
     return { submitted:true, signed:!!(s && s.submittedAt === m.submission.submittedAt), signoff:s, submittedAt:m.submission.submittedAt };
   }
   /* '' when this approval may go ahead, else the reason. Normal flow: Level 2 needs the sign-off. Signed-first flow: Level 3 needs it. */
   window.adocsGate = async function(group, status, idArg){
     if(status !== gateStage(group)) return '';
     const assetId = idArg || group.assetId, who = status === STATUS_PENDING_3 ? 'Level 3' : 'Level 2';
-    const st = await signoffState(assetId);
+    const st = await signoffState(assetId, group);
     if(!st.submitted) return 'No documents have been submitted for ' + assetId + ' yet. Use "Reopen for BD documents" so BD can upload them.';
     if(!st.signed) return 'Level 3 or Super Admin has not signed off the documents for ' + assetId + ' yet, so ' + who + ' cannot approve.';
     return '';
@@ -23381,13 +23416,11 @@ async function graphFetchAll(path){
     if(!confirm(on ? 'Mark the documents of ' + S.assetId + ' as checked?\n\n' + (signFirst(S.group) ? 'Level 3' : 'Level 2') + ' can then approve it.' : 'Remove the sign-off for ' + S.assetId + '?')) return;
     busy = true; render();
     try{
-      const m = await readManifest(S.folder);
+      const m = await readManifest(S.folder, S.store);
       if(!m.submission) throw new Error('No documents have been submitted for this agreement.');
-      const all = await readSignoffs();
-      if(on) all[S.assetId] = { by: currentAccount.username, at: new Date().toISOString(), submittedAt: m.submission.submittedAt };
-      else delete all[S.assetId];
-      await writeSignoffs(all);
-      S.signoff = await signoffState(S.assetId);
+      if(on) await putBlob(S.store, S.folder, SIGNOFF_FILE, new Blob([JSON.stringify({ by: currentAccount.username, at: new Date().toISOString(), submittedAt: m.submission.submittedAt }, null, 2)], { type:'application/json' }), 'application/json');
+      else await graphFetch('/drives/' + S.store.driveId + '/root:/' + ropsEncodePath(S.store.root + '/' + S.folder + '/' + SIGNOFF_FILE), { method:'DELETE' });
+      S.signoff = await signoffState(S.assetId, S.group);
       ropsShowStatus('adocs-status', on ? 'Documents marked as checked. ' + (signFirst(S.group) ? 'Level 3' : 'Level 2') + ' can now approve.' : 'Sign-off removed.', true);
     }catch(err){ console.error(err); ropsShowStatus('adocs-status', 'Could not save the sign-off: ' + err.message, false); }
     busy = false; render();
