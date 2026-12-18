@@ -3244,7 +3244,7 @@ function applyRoleUi(){
   document.getElementById('tab-btn-form').style.display = isUserRole ? 'inline-block' : 'none';
   document.getElementById('tab-btn-carboncredit').style.display = isUserRole ? 'inline-block' : 'none';
   const assetRoleTab = document.getElementById('tab-btn-asset');
-  if(assetRoleTab) assetRoleTab.style.display = isUserRole || currentUserRole === 'admin2' ? 'inline-block' : 'none';
+  if(assetRoleTab) assetRoleTab.style.display = isUserRole || currentUserRole === 'admin3' || currentUserRole === 'admin2' ? 'inline-block' : 'none';
   setActiveTab(isUserRole ? 'form' : 'confirmations');
   const isSuperadmin = currentUserRole === 'superadmin';
   document.getElementById('tab-btn-usermgmt').style.display = isSuperadmin ? 'inline-block' : 'none';
@@ -22328,7 +22328,7 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
 
   /* ---------- open a request ---------- */
   async function openReq(key){
-    if(currentUserRole !== 'superadmin' && currentUserRole !== 'admin2') return;
+    if(currentUserRole !== 'superadmin' && currentUserRole !== 'admin3') return;
     const r = requests.find(x=>x.key === key); if(!r) return;
     if(dirty && cur && !confirm('Discard unsaved changes to ' + cur.facilityName + '?')) return;
     cur = r; dirty = false; matchInfo = null;
@@ -22637,6 +22637,18 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
    Files: BD Usage / Asset Document Rename & File / <Asset ID> / SRE_<AAA><000> /
    named SRE_<AAA>_<000>_<Document name>.ext (same rule as Rename & File).
    ======================================================================= */
+/* Page through a Graph collection (used by the SF-02 review list lookup, which came from the Task Management app). */
+async function graphFetchAll(path){
+  const out = [];
+  let next = path;
+  while(next){
+    const data = await graphFetch(next);
+    (data && data.value || []).forEach(v => out.push(v));
+    const link = data && data['@odata.nextLink'];
+    next = link ? link.replace(/^https:\/\/graph\.microsoft\.com\/v1\.0/i, '') : null;
+  }
+  return out;
+}
 (function(){
   const $ = id => document.getElementById(id);
   const esc = ropsEsc;
@@ -22651,9 +22663,10 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
   let sub = 'form', busy = false, loadSeq = 0, urlOpened = false;
 
   const me = () => ((currentAccount && currentAccount.username) || '').toLowerCase();
-  const isSf02Reviewer = () => currentUserRole === 'superadmin' || currentUserRole === 'admin2';
+  const isSf02Reviewer = () => currentUserRole === 'superadmin' || currentUserRole === 'admin3';
   const canSeeAgreement = g => isAdmin || isAssetOwnerEmail(me(), g) || isAssetTaggedViewer(me(), g);
   const canUpload = g => [STATUS_PENDING_DOCS, STATUS_REVERTED_2].includes(assetGroupStatus(g)) && (currentUserRole === 'superadmin' || isAssetOwnerEmail(me(), g));
+  const canReopen = g => [STATUS_PENDING_2, STATUS_PENDING_3].includes(assetGroupStatus(g)) && (currentUserRole === 'superadmin' || currentUserRole === 'admin2');
   const val = (g, i, key) => { const c = g.mc[key]; return c === undefined ? '' : String(g.rows[i].values[0][c] == null ? '' : g.rows[i].values[0][c]).trim(); };
   const uidOf = (g, i) => val(g, i, 'rowUid') || ('device' + (i + 1));
 
@@ -22903,6 +22916,10 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
       html += '<div class="card">' + (problems.length ? '<p class="card-note" style="margin-top:0;white-space:pre-wrap;">Still needed before Level 2:\n' + esc(problems.join('\n')) + '</p>' : '<p class="card-note" style="margin-top:0;">All required documents are uploaded.</p>') +
         '<button type="button" id="adocs-submit"' + (problems.length || busy ? ' disabled' : '') + '>Submit for Level 2 approval</button></div>';
     }
+    if(canReopen(g)){
+      html += '<div class="card"><p class="card-note" style="margin-top:0;">Documents or details missing? Send this agreement back to Pending Documents so the BD user can fill in the setup and upload the files, then submit for Level 2 again.</p>' +
+        '<button type="button" class="secondary" id="adocs-reopen"' + (busy ? ' disabled' : '') + '>Reopen for BD documents</button></div>';
+    }
     body.innerHTML = html;
   }
   async function open(assetId){
@@ -22924,14 +22941,14 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
     }
   }
   /* Run one change at a time; the screen is rebuilt from SharePoint afterwards. */
-  async function change(label, fn){
+  async function change(label, fn, opts){
     if(busy || !S) return;
     busy = true; $('adocs-body').classList.add('busy'); ropsShowStatus('adocs-status', label, true);
     const state = S;
     let message = '', ok = true;
     try{
       const group = await findAssetRowGroupLive(state.assetId);
-      if(!group || !canUpload(group)) throw new Error('Documents can no longer be changed at this stage. Please reopen the agreement.');
+      if(!group || !((opts && opts.allow && opts.allow(group)) || canUpload(group))) throw new Error('Documents can no longer be changed at this stage. Please reopen the agreement.');
       state.group = group;
       message = (await fn()) || '';
     }catch(err){ console.error(err); message = err.message; ok = false; }
@@ -22990,6 +23007,39 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
       const driveId = await ropsResolveBdDrive();
       await graphFetch('/drives/' + driveId + '/items/' + itemId, { method:'DELETE' });
     });
+  }
+
+  async function reopenForDocs(){
+    if(!S || !canReopen(S.group)) return;
+    const reason = prompt('Reopen ' + S.assetId + ' for the BD user to complete the documents?\n\nOptional note for the BD user:', '');
+    if(reason === null) return;
+    let done = false;
+    await change('Reopening…', async () => {
+      await ensureFreshAssetWorkbookSession();
+      const live = await findAssetRowGroupLive(S.assetId);
+      const fromStatus = assetGroupStatus(S.group);
+      if(!live || assetGroupStatus(live) !== fromStatus) throw new Error('This agreement changed. Please reopen it and try again.');
+      const mc = live.mc, first = live.rows[0].values[0];
+      let entry = 'Reopened for documents on ' + auditTimestampLabel() + ' by ' + currentAccount.username + ' (was ' + fromStatus + ')';
+      if(reason.trim()) entry += '\nNote: ' + reason.trim();
+      const prior = String(first[mc.description] || '').trim();
+      let history = prior ? prior + '\n\n---\n\n' + entry : entry;
+      if(history.length > EDIT_HISTORY_MAX_CHARS) history = trimEditHistoryToFit(history, EDIT_HISTORY_MAX_CHARS);
+      for(let i = 0; i < live.rows.length; i++){
+        const values = cloneRowValues(live.rows[i].values[0]);
+        values[mc.status] = STATUS_PENDING_DOCS;
+        if(i === 0) values[mc.description] = history;
+        await updateTableRow(live.tableName, live.rows[i].index, values);
+      }
+      delete S.manifest.submission;
+      await writeManifest();
+      done = true;
+      await loadAllAssetLogTables();
+      S.group = await findAssetRowGroupLive(S.assetId);
+      try{ await window.adocsNotifyDocsNeeded(S.assetId, S.group); }catch(err){ console.warn('BD not notified', err); }
+      refreshAssetQueueAndHistoryUi();
+      return 'Reopened. The BD user has been asked to complete the documents.';
+    }, { allow: canReopen });
   }
 
   async function submitForLevel2(){
@@ -23167,6 +23217,7 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
   $('adocs-body').addEventListener('click', e => {
     const b = e.target.closest('button'); if(!b || !S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
+    if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
     const card = b.closest('.adocs-device'); if(!card || busy) return;
     const i = Number(card.dataset.i), c = setupOf(S.group, i), docs = checklist(c);
     if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
