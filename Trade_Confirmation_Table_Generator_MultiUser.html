@@ -18943,6 +18943,7 @@ async function approveAssetDeal(assetId, file, l3Details){
   const { type, tableName, mc, rows: matching } = group;
   const currentStatus = matching[0].values[0][mc.status];
   if(!canActOnStatus(currentStatus)) throw new Error('You are not able to approve this asset agreement at its current stage.');
+  if(currentStatus === STATUS_PENDING_2){ const gateMsg = await window.adocsL2Gate(assetId); if(gateMsg) throw new Error(gateMsg); }
   if(currentStatus === STATUS_PENDING_2 && !agreementFiles.length) throw new Error('Level 2 approval requires the signed agreement to be attached.');
   let l3 = null;
   if(currentStatus === STATUS_PENDING_3){
@@ -22813,7 +22814,9 @@ async function graphFetchAll(path){
     const folder = await agreementFolder(assetId, canUpload(group));
     const manifest = await readManifest(folder);
     const files = await loadFiles(group, folder, manifest);
-    return { assetId, group, folder, manifest, files, check: await readCheck(folder) };
+    let signoff = null;
+    if(assetGroupStatus(group) === STATUS_PENDING_2){ try{ signoff = await signoffState(assetId); }catch(e){ console.warn('sign-off not read', e); } }
+    return { assetId, group, folder, manifest, files, check: await readCheck(folder), signoff };
   }
 
   /* ---------- rendering ---------- */
@@ -22910,6 +22913,14 @@ async function graphFetchAll(path){
     else note = 'Status: ' + status + '. Documents are read-only.';
     let html = bulk + '<div class="card"><p class="card-note" style="margin:0;white-space:pre-wrap;">' + esc(note) + '</p></div>';
     html += checkHtml();
+    if(status === STATUS_PENDING_2 && S.signoff){
+      const so = S.signoff;
+      let t;
+      if(so.signed) t = 'Documents signed off by ' + esc(so.signoff.by) + ' on ' + esc(String(so.signoff.at).slice(0, 16).replace('T', ' ')) + '. Level 2 can approve.';
+      else t = so.submitted ? 'Waiting for Level 3 or Super Admin to check the documents and sign off. Level 2 cannot approve until then.' : 'No documents were submitted for this agreement, so Level 2 cannot approve it. Use “Reopen for BD documents”.';
+      html += '<div class="card"><p class="card-note" style="margin-top:0;">' + t + '</p>' +
+        (canSignOff() && so.submitted ? (so.signed ? '<button type="button" class="secondary" id="adocs-unsign"' + (busy ? ' disabled' : '') + '>Remove sign-off</button>' : '<button type="button" id="adocs-sign"' + (busy ? ' disabled' : '') + '>Mark documents checked</button>') : '') + '</div>';
+    }
     html += g.rows.map((r, i) => deviceHtml(g, i, editable)).join('');
     if(editable){
       const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]) })).filter(x => x.miss.length);
@@ -23266,6 +23277,8 @@ async function graphFetchAll(path){
     if(!S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
     if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
+    if(b.id === 'adocs-sign'){ setSignoff(true); return; }
+    if(b.id === 'adocs-unsign'){ setSignoff(false); return; }
     const card = b.closest('.adocs-device'); if(!card || busy) return;
     const i = Number(card.dataset.i), c = setupOf(S.group, i), docs = checklist(c);
     if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
@@ -23298,6 +23311,49 @@ async function graphFetchAll(path){
     $('adocs-sample-modal').style.display = 'none';
     $('adocs-sample-frame').removeAttribute('src');
   });
+  /* Sign-off: Level 3 or Super Admin marks the submitted documents as checked; Level 2 can approve only after that.
+     Stored in the _shared folder (where Level 3 already has edit access): { <assetId>: { by, at, submittedAt } }. A new submit invalidates it. */
+  const SIGNOFF_FILE = '_doc_signoffs.json';
+  const canSignOff = () => currentUserRole === 'superadmin' || currentUserRole === 'admin3';
+  async function readSignoffs(){
+    const driveId = await ropsResolveBdDrive(), token = await getAccessToken(GRAPH_SCOPES);
+    const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(ropsSharedPath() + '/' + SIGNOFF_FILE) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
+    if(res.status === 404) return {};
+    if(!res.ok) throw new Error('Graph ' + res.status + ' reading the sign-offs');
+    try{ return JSON.parse((await res.text()) || '{}') || {}; }catch(e){ return {}; }
+  }
+  async function writeSignoffs(o){
+    await ropsUploadBlob(ropsSharedPath(), SIGNOFF_FILE, new Blob([JSON.stringify(o, null, 2)], { type:'application/json' }), 'application/json');
+  }
+  async function signoffState(assetId){
+    const m = await readManifest(await agreementFolder(assetId, false));
+    if(!m.submission) return { submitted:false, signed:false };
+    const s = (await readSignoffs())[assetId];
+    return { submitted:true, signed:!!(s && s.submittedAt === m.submission.submittedAt), signoff:s, submittedAt:m.submission.submittedAt };
+  }
+  /* '' when Level 2 may approve, else the reason. */
+  window.adocsL2Gate = async function(assetId){
+    const st = await signoffState(assetId);
+    if(!st.submitted) return 'No documents have been submitted for ' + assetId + ' yet. Use "Reopen for BD documents" so BD can upload them.';
+    if(!st.signed) return 'Level 3 or Super Admin has not signed off the documents for ' + assetId + ' yet.';
+    return '';
+  };
+  async function setSignoff(on){
+    if(!S || !canSignOff() || assetGroupStatus(S.group) !== STATUS_PENDING_2) return;
+    if(!confirm(on ? 'Mark the documents of ' + S.assetId + ' as checked?\n\nLevel 2 can then approve it.' : 'Remove the sign-off for ' + S.assetId + '?')) return;
+    busy = true; render();
+    try{
+      const m = await readManifest(S.folder);
+      if(!m.submission) throw new Error('No documents have been submitted for this agreement.');
+      const all = await readSignoffs();
+      if(on) all[S.assetId] = { by: currentAccount.username, at: new Date().toISOString(), submittedAt: m.submission.submittedAt };
+      else delete all[S.assetId];
+      await writeSignoffs(all);
+      S.signoff = await signoffState(S.assetId);
+      ropsShowStatus('adocs-status', on ? 'Documents marked as checked. Level 2 can now approve.' : 'Sign-off removed.', true);
+    }catch(err){ console.error(err); ropsShowStatus('adocs-status', 'Could not save the sign-off: ' + err.message, false); }
+    busy = false; render();
+  }
   const l2View = $('asset-approve-modal-docs');
   if(l2View){
     const holder = document.createElement('span'); holder.id = 'asset-approve-modal-check'; holder.className = 'adocs-res warn'; holder.style.cssText = 'display:none;align-self:flex-start;font-size:12px;';
@@ -23306,6 +23362,8 @@ async function graphFetchAll(path){
     async function showL2Badge(){
       const id = assetApproveModalId; holder.dataset.for = String(id); holder.style.display = 'none';
       const r = id && await checkSummary(id);
+      const blocked = id ? await window.adocsL2Gate(id).catch(() => '') : '';
+      if(blocked && holder.dataset.for === String(id)){ holder.className = 'adocs-res bad'; holder.textContent = 'Approval blocked: ' + blocked; holder.title = blocked; holder.style.display = 'inline-block'; return; }
       if(r && holder.dataset.for === String(id)){ holder.className = 'adocs-res ' + r.cls; holder.textContent = r.label; holder.title = r.title; holder.style.display = 'inline-block'; }
     }
   }
