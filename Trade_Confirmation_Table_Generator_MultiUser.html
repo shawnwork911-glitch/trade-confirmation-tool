@@ -16810,7 +16810,7 @@ async function onNotifPanelClick(e){
       // column found by HEADER NAME at the end of each of the 3 Asset
       // tables (see buildAssetRowsFromForm).
       '<div class="asset-full-row">'+lockableField('Tag BD in-charge (optional — view only)', tagBdChecklistHtml('asset-h-tag-bd','','asset-h-bd'), 'asset-h-tag-bd')+'</div>' +
-      '<div class="asset-full-row"><label style="display:flex;align-items:flex-start;gap:8px;margin:0;font-weight:600;"><input type="checkbox" id="asset-h-sign-first" style="width:auto;margin-top:3px;"> <span><span style="color:#d32f2f;font-weight:700;">Agreement signed first (Special Case)</span><br><span style="font-weight:700;font-size:12px;color:#d32f2f;">Tick if the agreement must be signed before the documents are uploaded. After Level 1 it goes straight to Level 2; the documents are uploaded and checked after Level 2, before Level 3. The agreement may differ from the document checklist, so check for data discrepancies.</span></span></label></div>' +
+      '<div class="asset-full-row"><label style="display:flex;align-items:flex-start;gap:8px;margin:0;font-weight:600;"><input type="checkbox" id="asset-h-sign-first" style="width:auto;margin-top:3px;"> <span><span style="color:#d32f2f;font-weight:700;">Agreement signed first (Special Case)</span><br><span style="font-weight:700;font-size:12px;color:#d32f2f;">Special case: the agreement is signed before the documents are checked. If the check finds discrepancies, the asset owner must re-sign the asset appendix, and BD is responsible for getting it re-signed.</span></span></label></div>' +
       '<div class="asset-l3-only-field" style="display:none;">'+lockableField('Finance Email', textInput('asset-h-finance-email','finance@company.com'), 'asset-h-finance-email')+'</div>' +
       '<div class="asset-l3-only-field" style="display:none;">'+lockableField('Bank Name', textInput('asset-h-bank-name','Bank name'), 'asset-h-bank-name')+'</div>' +
       '<div class="asset-l3-only-field" style="display:none;">'+lockableField('Bank Account Number', textInput('asset-h-bank-account-number','Bank account number'), 'asset-h-bank-account-number')+'</div>' +
@@ -22903,6 +22903,32 @@ async function graphFetchAll(path){
     }));
     return files;
   }
+  const APPX = '_appendix';
+  async function loadAppx(st, folder){ try{ return (await listChildren(st.driveId, st.root + '/' + folder + '/' + APPX)).filter(x => x.file); }catch(e){ console.warn('appendix not read', e); return []; } }
+  const canSendAppendix = g => signFirst(g) && assetGroupStatus(g) === STATUS_PENDING_3 && (currentUserRole === 'superadmin' || currentUserRole === 'admin3');
+  function appendixHtml(g, status, editable){
+    const a = S.manifest.appendix, files = S.appx || [];
+    const lk = f => '<li><a href="' + esc(f.webUrl) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a></li>';
+    const toSign = files.filter(f => a && (a.files || []).includes(f.name)), signed = files.filter(f => a && (a.signedFiles || []).includes(f.name));
+    const when = s => esc(String(s || '').slice(0, 16).replace('T', ' '));
+    let h = '';
+    if(a){
+      const sent = a.status === 'sent';
+      h += '<div class="card"><h3 style="margin-top:0;">Asset appendix to re-sign</h3><p class="card-note" style="margin-top:0;white-space:pre-wrap;">' +
+        esc(sent ? 'Ops found differences between the agreement and the documents and sent a new asset appendix on ' + String(a.sentAt || '').slice(0, 10) + ' (' + (a.sentBy || '') + '). BD: download it, get the asset owner to sign it, upload the signed copy below, then submit for Level 3.' : 'Signed appendix uploaded by ' + (a.signedBy || '') + ' on ' + String(a.signedAt || '').slice(0, 10) + '.') +
+        (a.note ? esc('\nOps note: ' + a.note) : '') + '</p>' +
+        '<p style="margin:6px 0 2px;font-weight:600;">New appendix from Ops</p><ul style="margin:0 0 8px 18px;">' + (toSign.map(lk).join('') || '<li>(file not found)</li>') + '</ul>' +
+        '<p style="margin:6px 0 2px;font-weight:600;">Signed appendix</p><ul style="margin:0 0 8px 18px;">' + (signed.map(lk).join('') || '<li>Not uploaded yet</li>') + '</ul>' +
+        (editable ? '<input type="file" id="adocs-appx-signed" accept=".pdf,.docx,.jpg,.jpeg,.png" multiple' + (busy ? ' disabled' : '') + '> <span class="card-note">Upload the signed appendix (PDF, Word or image).</span>' : '') + '</div>';
+    }
+    if(canSendAppendix(g)){
+      h += '<div class="card"><h3 style="margin-top:0;">Differences found? Send a new appendix to BD</h3>' +
+        '<p class="card-note" style="margin-top:0;">If the documents differ from the signed agreement, upload the new asset appendix here. The agreement goes back to BD (Pending Documents) to download it, get it signed by the asset owner and upload the signed copy, then it returns to Level 3.</p>' +
+        '<input type="file" id="adocs-appx-new" accept=".pdf,.docx" multiple' + (busy ? ' disabled' : '') + '><br><input type="text" id="adocs-appx-note" placeholder="Note for BD (optional)" style="width:100%;margin:6px 0;">' +
+        '<button type="button" id="adocs-appx-send"' + (busy ? ' disabled' : '') + '>Send new appendix to BD</button></div>';
+    }
+    return h;
+  }
   async function loadState(assetId, group){
     const store = await storeForGroup(group); CTX = store;
     const folder = await agreementFolder(assetId, canUpload(group), store);
@@ -22910,7 +22936,8 @@ async function graphFetchAll(path){
     const files = await loadFiles(group, folder, manifest, store);
     let signoff = null;
     if(assetGroupStatus(group) === gateStage(group)){ try{ signoff = await signoffState(assetId, group); }catch(e){ console.warn('sign-off not read', e); } }
-    return { assetId, group, folder, store, manifest, files, check: await readCheck(folder, store), signoff };
+    const appx = await loadAppx(store, folder);
+    return { assetId, group, folder, store, manifest, files, appx, check: await readCheck(folder, store), signoff };
   }
 
   /* ---------- rendering ---------- */
@@ -23016,11 +23043,12 @@ async function graphFetchAll(path){
       html += '<div class="card"><p class="card-note" style="margin-top:0;">' + t + '</p>' +
         (canSignOff() && so.submitted ? (so.signed ? '<button type="button" class="secondary" id="adocs-unsign"' + (busy ? ' disabled' : '') + '>Remove sign-off</button>' : '<button type="button" id="adocs-sign"' + (busy ? ' disabled' : '') + '>Mark documents checked</button>') : '') + '</div>';
     }
+    html += appendixHtml(g, status, editable);
     html += g.rows.map((r, i) => deviceHtml(g, i, editable)).join('');
     if(editable){
       const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]) })).filter(x => x.miss.length);
       const dup = duplicateCodes(g);
-      const problems = incomplete.map(x => 'Device ' + (x.i + 1) + ': ' + x.miss.join(', ')).concat(dup.length ? ['Two devices use the same code: ' + dup.join(', ')] : []);
+      const problems = incomplete.map(x => 'Device ' + (x.i + 1) + ': ' + x.miss.join(', ')).concat(dup.length ? ['Two devices use the same code: ' + dup.join(', ')] : []).concat(S.manifest.appendix && S.manifest.appendix.status === 'sent' ? ['Signed asset appendix not uploaded yet'] : []);
       html += '<div class="card">' + (problems.length ? '<p class="card-note" style="margin-top:0;white-space:pre-wrap;">Still needed before ' + (signFirst(g) ? 'Level 3' : 'Level 2') + ':\n' + esc(problems.join('\n')) + '</p>' : '<p class="card-note" style="margin-top:0;">All required documents are uploaded.</p>') +
         '<button type="button" id="adocs-submit"' + (problems.length || busy ? ' disabled' : '') + '>Submit for ' + (signFirst(g) ? 'Level 3' : 'Level 2') + ' approval</button></div>';
     }
@@ -23062,7 +23090,7 @@ async function graphFetchAll(path){
     }catch(err){ console.error(err); message = err.message; ok = false; }
     finally{ busy = false; $('adocs-body').classList.remove('busy'); }
     if(S !== state) return;
-    try{ state.files = await loadFiles(state.group, state.folder, state.manifest, state.store); }catch(err){ console.error(err); }
+    try{ state.files = await loadFiles(state.group, state.folder, state.manifest, state.store); state.appx = await loadAppx(state.store, state.folder); }catch(err){ console.error(err); }
     render();
     if(message) ropsShowStatus('adocs-status', message, ok); else ropsHideStatus('adocs-status');
   }
@@ -23193,6 +23221,79 @@ async function graphFetchAll(path){
     }, { allow: canReopen });
   }
 
+  async function sendAppendix(){
+    const inp = $('adocs-appx-new'), files = inp ? Array.from(inp.files) : [], note = ($('adocs-appx-note') || {}).value || '';
+    if(!S || !canSendAppendix(S.group)) return;
+    if(!files.length){ ropsShowStatus('adocs-status', 'Pick the new appendix file first.', false); return; }
+    if(files.some(f => f.size > MAX_BYTES)) { ropsShowStatus('adocs-status', 'Each file must be 100 MB or smaller.', false); return; }
+    if(!confirm('Send the new appendix for ' + S.assetId + ' back to BD?\n\nThe agreement returns to Pending Documents. The current sign-off is removed.')) return;
+    let done = false;
+    await change('Sending appendix…', async () => {
+      await ensureFreshAssetWorkbookSession();
+      const live = await findAssetRowGroupLive(S.assetId);
+      if(!live || assetGroupStatus(live) !== STATUS_PENDING_3) throw new Error('This agreement changed. Please reopen it and try again.');
+      const names = [];
+      for(const f of files){
+        const name = 'Appendix_to_sign_' + String(f.name).replace(/[^A-Za-z0-9 ._-]/g, '_');
+        ropsShowStatus('adocs-status', 'Uploading ' + name + '…', true);
+        await uploadFile(S.store.root + '/' + S.folder + '/' + APPX, name, f, S.store);
+        names.push(name);
+      }
+      const nowIso = new Date().toISOString();
+      S.manifest.appendix = { status:'sent', sentBy: currentAccount.username, sentAt: nowIso, note: note.trim(), files: names };
+      delete S.manifest.submission;
+      await writeManifest();
+      try{ await graphFetch('/drives/' + S.store.driveId + '/root:/' + ropsEncodePath(S.store.root + '/' + S.folder + '/' + SIGNOFF_FILE), { method:'DELETE' }); }catch(e){}
+      const mc = live.mc, first = live.rows[0].values[0];
+      let entry = 'New asset appendix sent to BD on ' + auditTimestampLabel() + ' by ' + currentAccount.username + ' (documents differ from the signed agreement)';
+      if(note.trim()) entry += '\nNote: ' + note.trim();
+      const prior = String(first[mc.description] || '').trim();
+      let history = prior ? prior + '\n\n---\n\n' + entry : entry;
+      if(history.length > EDIT_HISTORY_MAX_CHARS) history = trimEditHistoryToFit(history, EDIT_HISTORY_MAX_CHARS);
+      for(let i = 0; i < live.rows.length; i++){
+        const values = cloneRowValues(live.rows[i].values[0]);
+        values[mc.status] = STATUS_PENDING_DOCS;
+        if(i === 0) values[mc.description] = history;
+        await updateTableRow(live.tableName, live.rows[i].index, values);
+      }
+      done = true;
+      await loadAllAssetLogTables();
+      S.group = await findAssetRowGroupLive(S.assetId);
+      try{ await window.adocsNotifyAppendix(S.assetId, S.group, note.trim()); }catch(err){ console.warn('BD not notified', err); }
+      refreshAssetQueueAndHistoryUi();
+      return 'Sent. BD has been asked to download the new appendix, get it signed and upload it.';
+    }, { allow: canSendAppendix });
+  }
+  async function uploadSignedAppendix(fileList){
+    const picked = Array.from(fileList || []); if(!picked.length || !S) return;
+    await change('Uploading signed appendix…', async () => {
+      if(picked.some(f => f.size > MAX_BYTES)) throw new Error('Each file must be 100 MB or smaller.');
+      if(!S.manifest.appendix) throw new Error('No new appendix has been sent for this agreement.');
+      const names = [];
+      for(const f of picked){
+        const name = 'Appendix_signed_' + String(f.name).replace(/[^A-Za-z0-9 ._-]/g, '_');
+        await uploadFile(S.store.root + '/' + S.folder + '/' + APPX, name, f, S.store);
+        names.push(name);
+      }
+      Object.assign(S.manifest.appendix, { status:'signed', signedBy: currentAccount.username, signedAt: new Date().toISOString(), signedFiles: names });
+      await writeManifest();
+      return 'Signed appendix uploaded. You can now submit for Level 3.';
+    });
+  }
+  window.adocsNotifyAppendix = async function(assetId, group, note){
+    const v = group.rows[0].values[0], mc = group.mc;
+    const to = Array.from(new Set([String(v[mc.submittedBy] || ''), bdInChargeEmail(v[mc.bdInCharge]) || ''].map(e => e.trim().toLowerCase()).filter(Boolean)));
+    if(!to.length) return;
+    const link = location.origin + location.pathname + '?assetdocs=' + encodeURIComponent(assetId);
+    addNotification(to, 'approval_needed', assetId, 'Asset ' + assetId + ': new asset appendix to download, sign and upload.', {}).catch(()=>{});
+    try{
+      await sendMailGraph(to, 'New appendix to sign — ' + assetId,
+        '<p>Ops found differences between the documents and the signed agreement for Asset ID <strong>' + escapeHtml(assetId) + '</strong>.</p>' +
+        '<p>Please download the new asset appendix, get the asset owner to sign it, upload the signed copy and submit for Level 3 approval.</p>' +
+        (note ? '<p>Note from Ops: ' + escapeHtml(note) + '</p>' : '') +
+        '<p><a href="' + link + '">Open the document checklist</a></p>');
+    }catch(err){ console.error('Appendix email failed', err); }
+  };
   async function submitForLevel2(){
     const toStatus = signFirst(S.group) ? STATUS_PENDING_3 : STATUS_PENDING_2, toLabel = toStatus === STATUS_PENDING_3 ? 'Level 3' : 'Level 2';
     if(!confirm('Submit Asset ID ' + S.assetId + ' for ' + toLabel + ' approval?\n\nDocuments become read-only once submitted.')) return;
@@ -23202,6 +23303,7 @@ async function graphFetchAll(path){
       S.files = await loadFiles(g, S.folder, S.manifest, S.store);
       const bad = g.rows.some((r, i) => missingFor(setupOf(g, i), S.files[uidOf(g, i)]).length) || duplicateCodes(g).length;
       if(bad) throw new Error('Some required documents are still missing.');
+      if(S.manifest.appendix && S.manifest.appendix.status === 'sent') throw new Error('Upload the signed asset appendix first.');
       S.manifest.details = submissionOf(g, S.manifest, S.assetId);
       S.manifest.submittedBy = S.manifest.details.updatedBy; S.manifest.submittedAt = S.manifest.details.updatedAt;
       S.manifest.submission = { submittedAt: S.manifest.submittedAt, submittedBy: S.manifest.submittedBy };
@@ -23259,7 +23361,7 @@ async function graphFetchAll(path){
       const folder = await agreementFolder(assetId, true, st);
       const manifest = await readManifest(folder, st);
       const files = await loadFiles(group, folder, manifest, st);
-      const complete = group.rows.every((r, i) => {
+      const complete = !(manifest.appendix && manifest.appendix.status === 'sent') && group.rows.every((r, i) => {
         const uid = uidOf(group, i);
         return !!manifest.devices[uid] && !missingFor(setupFrom(manifest, group, i), files[uid]).length;
       });
@@ -23364,6 +23466,7 @@ async function graphFetchAll(path){
     if(S) open(S.assetId); else render();
   });
   $('adocs-body').addEventListener('change', e => {
+    if(e.target.id === 'adocs-appx-signed'){ uploadSignedAppendix(e.target.files); return; }
     const card = e.target.closest('.adocs-device'); if(!card) return;
     if(e.target.dataset.k){ saveSetup(card); return; }
     if(e.target.dataset.input !== undefined && e.target.files.length){
@@ -23377,6 +23480,7 @@ async function graphFetchAll(path){
     if(!S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
     if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
+    if(b.id === 'adocs-appx-send'){ sendAppendix(); return; }
     if(b.id === 'adocs-sign'){ setSignoff(true); return; }
     if(b.id === 'adocs-unsign'){ setSignoff(false); return; }
     const card = b.closest('.adocs-device'); if(!card || busy) return;
