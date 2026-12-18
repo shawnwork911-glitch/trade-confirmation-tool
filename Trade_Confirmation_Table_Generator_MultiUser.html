@@ -22753,7 +22753,7 @@ async function graphFetchAll(path){
     'addam': '2.MY ASSETS/BD/ADDAM/01_Asset Registration/I-REC',
     'aston u': '2.MY ASSETS/BD/ASTON/ASTON I-REC',
     'edmund lam': '2.MY ASSETS/BD/EDMUND/Asset management',
-    'jordan tan': '2.MY ASSETS/BD/Jordan/01_Asset Registration/New Device/Jordan I-REC',
+    'jordan tan': '2.MY ASSETS/BD/Jordan/01_Asset Registration',
     'jessie wong': '3.SG ASSETS/BD/JESSIE/01_Jessie Asset Registration',
     'roseanne png': '3.SG ASSETS/BD/Roseanne/01_Roseanne Asset Registration',
     'sharon lim': '3.SG ASSETS/BD/SHARON/01_Sharon Asset Registration',
@@ -22919,6 +22919,92 @@ async function graphFetchAll(path){
     const seen = {}, dup = [];
     g.rows.forEach((r, i) => { const c = setupOf(g, i); if(!codeValid(c)) return; const k = c.short + c.num; if(seen[k]) dup.push('SRE_' + k); seen[k] = 1; });
     return dup;
+  }
+
+  /* ---- Link a folder from the old location to a device. The old folders hold a "_company__<Name>.txt" marker, which is matched to the agreement's company. ---- */
+  const normCo = s => String(s || '').toLowerCase().replace(/\(m\)/g, ' ').replace(/\b(sdn|bhd|berhad|pte|ltd|limited|private|the)\b/g, ' ').replace(/[^a-z0-9]+/g, '');
+  function parseOldFolder(name, kids){
+    const info = { name, company:'', short:'', num:'', registry:'', country:'', type:'' };
+    const mk = kids.find(k => k.file && /^_company__.+\.txt$/i.test(k.name));
+    if(mk) info.company = mk.name.replace(/^_company__/i, '').replace(/\.txt$/i, '').replace(/_/g, ' ').trim();
+    for(const k of kids){ const m = /^SRE_([A-Za-z]{3})_(\d{3})_/.exec(k.name); if(m){ info.short = m[1].toUpperCase(); info.num = m[2]; break; } }
+    const m = /^([A-Za-z]{3})_(I-REC|TIGR)_([A-Za-z]{2})_(.+)$/i.exec(name);
+    if(m){ if(!info.short) info.short = m[1].toUpperCase(); info.registry = m[2].toUpperCase(); info.country = m[3].toUpperCase(); info.type = m[4].toUpperCase().replace(/_M\d+$/, ''); }
+    if(!((ROPS_RENAME_CHECKLISTS[info.registry] || {})[info.country] || {})[info.type]){ info.registry = info.country = info.type = ''; }
+    info.files = kids.filter(x => x.file && !/^_company__/i.test(x.name)).length;
+    return info;
+  }
+  async function oldFolderCandidates(st){
+    const top = await listChildren(st.driveId, st.root);
+    const cand = top.filter(k => k.folder && !/^A[A-Z]*\d+-\d{3}$/.test(k.name) && !/^_/.test(k.name) && !/^SRE_/.test(k.name));
+    const out = []; let n = 0;
+    const worker = async () => { while(n < cand.length){ const k = cand[n++]; try{ out.push(Object.assign(parseOldFolder(k.name, await listChildren(st.driveId, st.root + '/' + k.name)), { id:k.id })); }catch(e){ console.warn('folder not read', k.name, e); } } };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return out;
+  }
+  async function linkOpen(card){
+    const i = Number(card.dataset.i), c = setupOf(S.group, i);
+    const old = document.getElementById('adocs-link'); if(old) old.remove();
+    const el = document.createElement('div'); el.id = 'adocs-link';
+    el.style.cssText = 'position:fixed;inset:0;background:rgba(43,42,40,.55);z-index:1300;display:flex;align-items:center;justify-content:center;padding:16px;';
+    el.innerHTML = '<div class="card" style="width:min(820px,100%);max-height:90vh;overflow:auto;"><div class="card-title-row"><p class="card-title">Link an existing folder to device ' + (i + 1) + '</p><button type="button" class="secondary small-btn" data-x="1">Close</button></div><p class="card-note" id="adocs-link-body">Reading your folders…</p></div>';
+    document.body.appendChild(el);
+    el.addEventListener('click', e => { if(e.target.dataset && e.target.dataset.x) el.remove(); });
+    const body = el.querySelector('#adocs-link-body');
+    let list;
+    try{ list = await oldFolderCandidates(S.store); }catch(err){ body.textContent = 'Could not read the folders: ' + err.message; return; }
+    const want = [normCo(c.company), normCo(assetCounterparty(S.group))].filter(Boolean);
+    const hit = x => { const co = normCo(x.company); return !!co && want.some(w => w === co || w.includes(co) || co.includes(w)); };
+    list.forEach(x => { x.match = hit(x); });
+    list.sort((a, b) => (b.match - a.match) || (!!b.company - !!a.company) || a.name.localeCompare(b.name));
+    if(!list.length){ body.textContent = 'There are no old folders waiting in this BD folder.'; return; }
+    const opt = (v, t, cur) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(t) + '</option>';
+    const first = list[0], pre = Object.assign({}, c, first.match ? Object.fromEntries(Object.entries(first).filter(([k, v]) => ['short','num','registry','country','type'].includes(k) && v)) : {});
+    body.outerHTML = '<div id="adocs-link-wrap"><p class="card-note" style="margin-top:0;">Pick the folder that holds this device\'s documents. It is moved into this agreement as SRE_&lt;code&gt;, and its files are checked against the checklist. Folders whose company matches this agreement are listed first.</p>' +
+      '<div id="adocs-link-list" style="max-height:260px;overflow:auto;border:1px solid #ddd;border-radius:6px;padding:4px 8px;">' + list.map((x, k) =>
+        '<label style="display:block;padding:4px 0;"><input type="radio" name="adocs-link-pick" value="' + k + '"' + (k === 0 && x.match ? ' checked' : '') + '> <b>' + esc(x.name) + '</b> · ' + (x.company ? esc(x.company) : 'no company marker') + ' · ' + x.files + ' file' + (x.files === 1 ? '' : 's') + (x.match ? ' <span class="od-pill ok">Matches this company</span>' : '') + '</label>').join('') + '</div>' +
+      '<div class="grid" style="margin-top:10px;"><div><label>Company shortform (3 letters)</label><input type="text" id="adocs-link-short" maxlength="3" style="text-transform:uppercase" value="' + esc(pre.short) + '"></div>' +
+      '<div><label>Numbering (3 digits)</label><input type="text" id="adocs-link-num" maxlength="3" inputmode="numeric" value="' + esc(pre.num) + '"></div>' +
+      '<div><label>Registry</label><select id="adocs-link-reg">' + opt('I-REC', 'I-REC', pre.registry) + opt('TIGR', 'TIGR', pre.registry) + '</select></div>' +
+      '<div><label>Country</label><select id="adocs-link-cty">' + Object.keys(ROPS_COUNTRY_NAMES).map(k => opt(k, ROPS_COUNTRY_NAMES[k], pre.country)).join('') + '</select></div>' +
+      '<div><label>Type</label><select id="adocs-link-type"></select></div></div>' +
+      '<p id="adocs-link-msg" class="card-note" style="color:#d32f2f;"></p><div style="display:flex;gap:8px;"><button type="button" id="adocs-link-go">Link this folder</button><button type="button" class="secondary" data-x="1">Cancel</button></div></div>';
+    const q = id => el.querySelector('#' + id), picked = () => list[Number((el.querySelector('input[name="adocs-link-pick"]:checked') || {}).value)];
+    const fillTypes = cur => { const ts = Object.keys((ROPS_RENAME_CHECKLISTS[q('adocs-link-reg').value] || {})[q('adocs-link-cty').value] || {}); q('adocs-link-type').innerHTML = opt('', 'Select type…', cur) + ts.map(t => opt(t, ROPS_TYPE_LABELS[t] || t, cur)).join(''); q('adocs-link-type').value = ts.includes(cur) ? cur : ''; };
+    fillTypes(pre.type);
+    q('adocs-link-reg').addEventListener('change', () => fillTypes(''));
+    q('adocs-link-cty').addEventListener('change', () => fillTypes(''));
+    el.querySelector('#adocs-link-list').addEventListener('change', () => {
+      const x = picked(); if(!x) return;
+      q('adocs-link-short').value = x.short || ''; q('adocs-link-num').value = x.num || '';
+      if(x.registry) q('adocs-link-reg').value = x.registry;
+      if(x.country) q('adocs-link-cty').value = x.country;
+      fillTypes(x.type || '');
+    });
+    q('adocs-link-go').addEventListener('click', () => {
+      const x = picked(), msg = q('adocs-link-msg');
+      const short = ropsCleanShort(q('adocs-link-short').value), num = ropsCleanNum(q('adocs-link-num').value), registry = q('adocs-link-reg').value, country = q('adocs-link-cty').value, type = q('adocs-link-type').value;
+      if(!x){ msg.textContent = 'Pick a folder first.'; return; }
+      if(!codeValid({ short, num })){ msg.textContent = 'Enter a 3-letter shortform and a 3-digit number for this device.'; return; }
+      if(!type){ msg.textContent = 'Choose the type.'; return; }
+      if(!x.match && !confirm('The company in this folder' + (x.company ? ' (' + x.company + ')' : '') + ' does not match this agreement. Link it anyway?')) return;
+      const c2 = Object.assign({}, c, { short, num, registry, country, type });
+      if(S.group.rows.some((r, k) => k !== i && setupOf(S.group, k).short + setupOf(S.group, k).num === short + num)){ msg.textContent = 'Another device in this agreement already uses SRE_' + short + num + '.'; return; }
+      el.remove();
+      linkRun(i, x, c2);
+    });
+  }
+  async function linkRun(i, x, c2){
+    await change('Linking ' + x.name + '…', async () => {
+      const st = S.store, code = 'SRE_' + c2.short + c2.num;
+      const exist = (await listChildren(st.driveId, st.root + '/' + S.folder + '/' + code)).filter(f => f.file);
+      if(exist.length) throw new Error(code + ' already has files in this agreement. Remove them first, or use a different code.');
+      storeSetup(S.group, i, c2);
+      await writeManifest();   // also creates the agreement folder if it is new
+      const dest = await graphFetch('/drives/' + st.driveId + '/root:/' + ropsEncodePath(st.root + '/' + S.folder));
+      await graphFetch('/drives/' + st.driveId + '/items/' + x.id, { method:'PATCH', body: JSON.stringify({ parentReference:{ id: dest.id }, name: code, '@microsoft.graph.conflictBehavior':'replace' }) });
+      return 'Linked ' + x.name + ' as ' + code + '. Check the list below and upload what is still missing.';
+    });
   }
   async function loadFiles(g, folder, manifest, st){
     st = st || CTX; const driveId = st.driveId;
@@ -23223,6 +23309,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
         '<div><label>Country</label><select data-k="country"' + dis + '>' + Object.keys(ROPS_COUNTRY_NAMES).map(k => opt(k, ROPS_COUNTRY_NAMES[k], c.country)).join('') + '</select></div>' +
         '<div><label>Type</label><select data-k="type"' + dis + '>' + opt('', 'Select type…', c.type) + types.map(t => opt(t, ROPS_TYPE_LABELS[t] || t, c.type)).join('') + '</select></div>' +
       '</div>';
+    if(editable && !files.length) html += '<p class="rops-note" style="margin:6px 0 0;"><button type="button" class="secondary small-btn" data-link="1">Link an existing folder</button> Already have this device\'s documents in an old folder? Link it instead of uploading again.</p>';
     if(c.stale && files.length) html += '<div class="rops-status show err">This device\'s owner or site details changed after these files were uploaded. Check them' +
       (editable ? ', then remove any that belong to another device. <button type="button" class="secondary small-btn" data-confirm="1">These files are for this device</button>' : '.') + '</div>';
     if(editable && files.length) html += '<p class="rops-note" style="margin:6px 0 0;">Remove this device\'s files to change its setup.</p>';
@@ -23844,6 +23931,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const card = b.closest('.adocs-device'); if(!card || busy) return;
     const i = Number(card.dataset.i), c = setupOf(S.group, i), docs = checklist(c);
     if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
+    else if(b.dataset.link) linkOpen(card);
     else if(b.dataset.confirm) change('Saving…', async () => { c.stale = false; storeSetup(S.group, i, c); await writeManifest(); });
     else if(b.dataset.remove) removeFile(card, b.dataset.remove);
     else if(b.dataset.form !== undefined) ropsDownloadEmbeddedForm(docs[Number(b.dataset.form)]);
