@@ -22899,14 +22899,16 @@ async function graphFetchAll(path){
   function render(){
     renderPicker();
     const body = $('adocs-body'); if(!body) return;
-    if(!S){ body.innerHTML = ''; return; }
+    const bulkN = currentUserRole === 'superadmin' ? buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && assetGroupStatus(g) === STATUS_PENDING_2).length : 0;
+    const bulk = bulkN ? '<div class="card"><p class="card-note" style="margin-top:0;">' + bulkN + ' agreement(s) are at Pending Level 2. Agreements that went to Level 2 before the documents step (no documents submitted) can be sent back to Pending Documents in one go. Agreements whose documents were already submitted through the new step are skipped.</p><button type="button" class="secondary" id="adocs-reopen-all"' + (busy ? ' disabled' : '') + '>Reopen all old Pending Level 2 for BD documents</button></div>' : '';
+    if(!S){ body.innerHTML = bulk; return; }
     const g = S.group, status = assetGroupStatus(g), editable = canUpload(g);
     const v = g.rows[0].values[0];
     let note = '';
     if(status === STATUS_PENDING_DOCS) note = 'Level 1 has approved. Upload every required document for each device, then submit for Level 2 approval.';
     else if(status === STATUS_REVERTED_2) note = 'Level 2 sent this back: ' + (v[g.mc.rejectReason] || '(no comment)') + ' Fix the documents and submit again, or use “Edit & resend” if the agreement details are wrong.';
     else note = 'Status: ' + status + '. Documents are read-only.';
-    let html = '<div class="card"><p class="card-note" style="margin:0;white-space:pre-wrap;">' + esc(note) + '</p></div>';
+    let html = bulk + '<div class="card"><p class="card-note" style="margin:0;white-space:pre-wrap;">' + esc(note) + '</p></div>';
     html += checkHtml();
     html += g.rows.map((r, i) => deviceHtml(g, i, editable)).join('');
     if(editable){
@@ -23007,6 +23009,50 @@ async function graphFetchAll(path){
       const driveId = await ropsResolveBdDrive();
       await graphFetch('/drives/' + driveId + '/items/' + itemId, { method:'DELETE' });
     });
+  }
+
+  async function reopenAllPending2(){
+    if(busy || currentUserRole !== 'superadmin') return;
+    const list = buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && assetGroupStatus(g) === STATUS_PENDING_2);
+    if(!list.length) return;
+    const note = prompt('Send ' + list.length + ' Pending Level 2 agreement(s) back to Pending Documents?\nThose with documents already submitted through the new step are skipped.\n\nOptional note for the BD users:', 'Documents step added. Please complete the device setup and upload the checklist documents.');
+    if(note === null) return;
+    busy = true; $('adocs-body').classList.add('busy');
+    let done = 0, skipped = 0; const failed = [];
+    try{
+      await ensureFreshAssetWorkbookSession();
+      for(let n = 0; n < list.length; n++){
+        const id = list[n].assetId;
+        ropsShowStatus('adocs-status', 'Reopening ' + (n + 1) + ' of ' + list.length + ' (' + id + ')…', true);
+        try{
+          let submitted = false;
+          try{ const m = await readManifest(await agreementFolder(id, false)); submitted = !!m.submission; }catch(e){ /* no record = old flow */ }
+          if(submitted){ skipped++; continue; }
+          const live = await findAssetRowGroupLive(id);
+          if(!live || assetGroupStatus(live) !== STATUS_PENDING_2){ skipped++; continue; }
+          const mc = live.mc, first = live.rows[0].values[0];
+          let entry = 'Reopened for documents on ' + auditTimestampLabel() + ' by ' + currentAccount.username + ' (was ' + STATUS_PENDING_2 + ', before the documents step existed)';
+          if(note.trim()) entry += '\nNote: ' + note.trim();
+          const prior = String(first[mc.description] || '').trim();
+          let history = prior ? prior + '\n\n---\n\n' + entry : entry;
+          if(history.length > EDIT_HISTORY_MAX_CHARS) history = trimEditHistoryToFit(history, EDIT_HISTORY_MAX_CHARS);
+          for(let i = 0; i < live.rows.length; i++){
+            const values = cloneRowValues(live.rows[i].values[0]);
+            values[mc.status] = STATUS_PENDING_DOCS;
+            if(i === 0) values[mc.description] = history;
+            await updateTableRow(live.tableName, live.rows[i].index, values);
+          }
+          done++;
+          try{ await loadAllAssetLogTables(); const g2 = await findAssetRowGroupLive(id); if(g2) await window.adocsNotifyDocsNeeded(id, g2); }catch(err){ console.warn('BD not notified for ' + id, err); }
+        }catch(err){ console.error(err); failed.push(id + ' (' + err.message + ')'); }
+      }
+      await loadAllAssetLogTables();
+      refreshAssetQueueAndHistoryUi();
+    }finally{
+      busy = false; $('adocs-body').classList.remove('busy');
+    }
+    ropsShowStatus('adocs-status', 'Reopened ' + done + ', skipped ' + skipped + (failed.length ? ', failed ' + failed.length + ': ' + failed.join('; ') : '') + '.', !failed.length);
+    S = null; render();
   }
 
   async function reopenForDocs(){
@@ -23215,7 +23261,9 @@ async function graphFetchAll(path){
     }
   });
   $('adocs-body').addEventListener('click', e => {
-    const b = e.target.closest('button'); if(!b || !S) return;
+    const b = e.target.closest('button'); if(!b) return;
+    if(b.id === 'adocs-reopen-all'){ reopenAllPending2(); return; }
+    if(!S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
     if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
     const card = b.closest('.adocs-device'); if(!card || busy) return;
