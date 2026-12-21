@@ -22926,17 +22926,39 @@ async function graphFetchAll(path){
   /* One folder per Asset ID. An edit can change the ID's type code / device-count
      suffix but never its running number, so an older folder is found by number
      and renamed to the current ID. */
+  /* The record folders (one per Asset ID, holding _asset_docs.json) live in <BD folder> / Asset Record.
+     An Asset ID folder still in the BD folder itself (not moved yet) is used until "Move Asset ID folders" is run.
+     The returned name is relative to the BD folder, e.g. "Asset Record/AOP00582-001". */
+  const RECORD_DIR = 'Asset Record';
+  const isAssetDirName = n => /^A[A-Z]*\d+-\d{3}$/.test(n);
   async function agreementFolder(assetId, mayRename, st){
     st = st || CTX; const driveId = st.driveId;
-    const want = ropsSafeFolderPart(assetId);
-    const kids = await listChildren(driveId, st.root);
-    if(kids.some(k => k.folder && k.name === want)) return want;
-    const num = assetIdRunningNumber(assetId);
-    const old = num && kids.find(k => k.folder && /^A[A-Z]*\d+-\d{3}$/.test(k.name) && assetIdRunningNumber(k.name) === num);
-    if(!old) return want;
-    if(!mayRename) return old.name;
-    await graphFetch('/drives/' + driveId + '/items/' + old.id, { method:'PATCH', body: JSON.stringify({ name: want }) });
-    return want;
+    const want = ropsSafeFolderPart(assetId), num = assetIdRunningNumber(assetId);
+    const pick = kids => kids.find(k => k.folder && k.name === want) || (num && kids.find(k => k.folder && isAssetDirName(k.name) && assetIdRunningNumber(k.name) === num));
+    const recKids = await listChildren(driveId, st.root + '/' + RECORD_DIR);
+    const inRec = pick(recKids);
+    if(inRec){
+      if(inRec.name !== want && mayRename) await graphFetch('/drives/' + driveId + '/items/' + inRec.id, { method:'PATCH', body: JSON.stringify({ name: want }) });
+      return RECORD_DIR + '/' + (inRec.name !== want && !mayRename ? inRec.name : want);
+    }
+    const old = pick(await listChildren(driveId, st.root));
+    if(old){
+      if(old.name !== want && mayRename){ await graphFetch('/drives/' + driveId + '/items/' + old.id, { method:'PATCH', body: JSON.stringify({ name: want }) }); return want; }
+      return old.name;
+    }
+    return RECORD_DIR + '/' + want;
+  }
+  /* Find an Asset ID's record folder from cached listings: {name (relative to the BD folder), webUrl} or null. */
+  const recKidsBy = {};
+  async function findRecordDir(st, assetId, rootKids){
+    const want = ropsSafeFolderPart(assetId), num = assetIdRunningNumber(assetId);
+    const pick = kids => kids.find(k => k.folder && k.name === want) || (num && kids.find(k => k.folder && isAssetDirName(k.name) && assetIdRunningNumber(k.name) === num));
+    const rk = recKidsBy[st.root];
+    if(!rk || Date.now() - rk.at > 120000) recKidsBy[st.root] = { at: Date.now(), kids: await listChildren(st.driveId, st.root + '/' + RECORD_DIR) };
+    const rec = pick(recKidsBy[st.root].kids);
+    if(rec) return { name: RECORD_DIR + '/' + rec.name, webUrl: rec.webUrl };
+    const old = pick(rootKids || []);
+    return old ? { name: old.name, webUrl: old.webUrl } : null;
   }
   /* The check results, or null if there are none (or they can't be read). */
   async function readCheck(folder, st){
@@ -23056,7 +23078,7 @@ async function graphFetchAll(path){
   }
   async function oldFolderCandidates(st){
     const top = await listChildren(st.driveId, st.root);
-    const cand = top.filter(k => k.folder && !/^A[A-Z]*\d+-\d{3}$/.test(k.name) && !/^_/.test(k.name) && !/^SRE_/.test(k.name));
+    const cand = top.filter(k => k.folder && !/^A[A-Z]*\d+-\d{3}$/.test(k.name) && !/^_/.test(k.name) && !/^SRE_/.test(k.name) && k.name !== RECORD_DIR);
     const out = []; let n = 0;
     const worker = async () => { while(n < cand.length){ const k = cand[n++]; try{ const info = parseOldFolder(k.name, await listChildren(st.driveId, st.root + '/' + k.name)); if(!info.master) out.push(Object.assign(info, { id:k.id })); }catch(e){ console.warn('folder not read', k.name, e); } } };
     await Promise.all([worker(), worker(), worker(), worker()]);
@@ -23542,7 +23564,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const body = $('adocs-body'); if(!body) return;
     const bulkN = 0 && currentUserRole === 'superadmin' ? buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && assetGroupStatus(g) === STATUS_PENDING_2 && !signFirst(g)).length : 0;
     const bulk = bulkN ? '<div class="card"><p class="card-note" style="margin-top:0;">' + bulkN + ' agreement(s) are at Pending Level 2. Agreements that went to Level 2 before the documents step (no documents submitted) can be sent back to Pending Documents in one go. Agreements whose documents were already submitted through the new step are skipped.</p><button type="button" class="secondary" id="adocs-reopen-all"' + (busy ? ' disabled' : '') + '>Reopen all old Pending Level 2 for BD documents</button></div>' : '';
-    const mig = currentUserRole === 'superadmin' ? '<div class="card"><p class="card-note" style="margin-top:0;">Files uploaded before the folder change are in &lt;BD folder&gt; / &lt;Asset ID&gt; / SRE_AAA123. This moves each device folder of every agreement to &lt;BD folder&gt; / &lt;Company name&gt; / SRE_AAA_123. Nothing is deleted, and you see the number of folders before anything moves.</p><button type="button" class="secondary" id="adocs-migrate"' + (busy ? ' disabled' : '') + '>Move older files to company folders</button></div>' : '';
+    const mig = currentUserRole === 'superadmin' ? '<div class="card"><p class="card-note" style="margin-top:0;">Files uploaded before the folder change are in &lt;BD folder&gt; / &lt;Asset ID&gt; / SRE_AAA123. This moves each device folder of every agreement to &lt;BD folder&gt; / &lt;Company name&gt; / SRE_AAA_123. Nothing is deleted, and you see the number of folders before anything moves.</p><button type="button" class="secondary" id="adocs-migrate"' + (busy ? ' disabled' : '') + '>Move older files to company folders</button></div><div class="card"><p class="card-note" style="margin-top:0;">Each Asset ID folder (the one with _asset_docs.json) sits directly in the BD folder. This moves them into &lt;BD folder&gt; / Asset Record / &lt;Asset ID&gt;, for every BD. Nothing is deleted, and you see the number of folders before anything moves.</p><button type="button" class="secondary" id="adocs-migrate-rec"' + (busy ? ' disabled' : '') + '>Move Asset ID folders into Asset Record</button></div>' : '';
     if(!S){ body.innerHTML = bulk + mig; return; }
     const g = S.group, status = assetGroupStatus(g), editable = canUpload(g);
     const v = g.rows[0].values[0];
@@ -23765,6 +23787,44 @@ function appxOpenEditor(g, assetId, onUse, opts){
       busy = false; $('adocs-body').classList.remove('busy');
     }
     ropsShowStatus('adocs-status', 'Moved ' + moved + ' device folder(s), ' + files + ' files.' + (failed.length ? ' Not done (' + failed.length + '): ' + failed.join('; ') : ''), !failed.length);
+    S = null; render();
+  }
+
+  /* One-off (Super Admin): move every Asset ID folder from the BD folder into <BD folder>/Asset Record. */
+  async function moveRecordFolders(){
+    if(busy || currentUserRole !== 'superadmin') return;
+    busy = true; $('adocs-body').classList.add('busy');
+    const plan = [], failed = [];
+    let moved = 0;
+    try{
+      await ensureFreshAssetWorkbookSession();
+      const names = Object.keys(BD_FOLDERS);
+      const driveId = await libDrive();
+      for(let n = 0; n < names.length; n++){
+        const root = BD_FOLDERS[names[n]];
+        ropsShowStatus('adocs-status', 'Scanning ' + (n + 1) + ' of ' + names.length + ' (' + root.split('/').slice(-1)[0] + ')…', true);
+        try{
+          const kids = await listChildren(driveId, root);
+          kids.filter(k => k.folder && isAssetDirName(k.name)).forEach(k => plan.push({ st: { driveId, root }, id: k.id, name: k.name, bd: names[n] }));
+        }catch(err){ failed.push(names[n] + ' (' + err.message + ')'); }
+      }
+      if(!plan.length){ ropsShowStatus('adocs-status', 'Nothing to move: no Asset ID folder is directly in a BD folder.' + (failed.length ? ' Could not read: ' + failed.join('; ') : ''), !failed.length); return; }
+      if(!confirm('Move ' + plan.length + ' Asset ID folder(s) into "' + RECORD_DIR + '" inside each BD folder?\n\nNothing is deleted.' + (failed.length ? '\n\n' + failed.length + ' BD folder(s) could not be read and are skipped.' : ''))){ ropsShowStatus('adocs-status', 'Cancelled. Nothing was moved.', true); return; }
+      for(let n = 0; n < plan.length; n++){
+        const x = plan[n];
+        ropsShowStatus('adocs-status', 'Moving ' + (n + 1) + ' of ' + plan.length + ' (' + x.name + ')…', true);
+        try{
+          const dest = await ensureFolderPath(x.st, RECORD_DIR);
+          if(await getItemByPath(x.st, x.st.root + '/' + RECORD_DIR + '/' + x.name)){ failed.push(x.name + ' (' + x.bd + ': already exists in ' + RECORD_DIR + ')'); continue; }
+          await graphFetch('/drives/' + x.st.driveId + '/items/' + x.id, { method:'PATCH', body: JSON.stringify({ parentReference:{ id: dest.id } }) });
+          moved++;
+        }catch(err){ console.error(err); failed.push(x.name + ' (' + err.message + ')'); }
+      }
+    }finally{
+      busy = false; $('adocs-body').classList.remove('busy');
+    }
+    Object.keys(recKidsBy).forEach(k => delete recKidsBy[k]); Object.keys(rootKidsBy).forEach(k => delete rootKidsBy[k]);
+    ropsShowStatus('adocs-status', 'Moved ' + moved + ' Asset ID folder(s) into ' + RECORD_DIR + '.' + (failed.length ? ' Not done (' + failed.length + '): ' + failed.join('; ') : ''), !failed.length);
     S = null; render();
   }
 
@@ -24061,8 +24121,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const rk = rootKidsBy[st.root];
       if(!rk || Date.now() - rk.at > 120000) rootKidsBy[st.root] = { at: Date.now(), kids: await listChildren(driveId, st.root) };
       const rootKids = rootKidsBy[st.root].kids;
-      const num = assetIdRunningNumber(assetId);
-      const dir = rootKids.find(k => k.folder && k.name === ropsSafeFolderPart(assetId)) || rootKids.find(k => k.folder && /^A[A-Z]*\d+-\d{3}$/.test(k.name) && num && assetIdRunningNumber(k.name) === num);
+      const dir = await findRecordDir(st, assetId, rootKids);
       if(!dir) return null;
       const m = await readManifest(dir.name, st);
       if(!m.details) return null;
@@ -24103,8 +24162,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const assetId = g.assetId, st = await storeForGroup(g);
     const rk = rootKidsBy[st.root];
     if(!rk || Date.now() - rk.at > 120000) rootKidsBy[st.root] = { at: Date.now(), kids: await listChildren(st.driveId, st.root) };
-    const kids = rootKidsBy[st.root].kids, num = assetIdRunningNumber(assetId);
-    const dir = kids.find(k => k.folder && k.name === ropsSafeFolderPart(assetId)) || kids.find(k => k.folder && /^A[A-Z]*\d+-\d{3}$/.test(k.name) && num && assetIdRunningNumber(k.name) === num);
+    const kids = rootKidsBy[st.root].kids;
+    const dir = await findRecordDir(st, assetId, kids);
     const out = { started:false, submitted:false, n:null, so:'', appx:'', url: dir ? dir.webUrl : '' };
     if(!dir) return out;
     const m = await readManifest(dir.name, st);
@@ -24231,6 +24290,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const b = e.target.closest('button'); if(!b) return;
     if(b.id === 'adocs-reopen-all'){ reopenAllPending2(); return; }
     if(b.id === 'adocs-migrate'){ moveOlderFiles(); return; }
+    if(b.id === 'adocs-migrate-rec'){ moveRecordFolders(); return; }
     if(!S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
     if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
