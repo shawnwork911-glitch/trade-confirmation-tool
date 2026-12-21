@@ -6946,7 +6946,8 @@ async function approveDeal(dealId, file, transferOverrides){
   }
   const idForNotifications = assignedDealId || dealId;
   await notifyNextApprover(nextStatus, idForNotifications, matching[0].values[0][MC.description], editSummary);
-  if(currentStatus === STATUS_PENDING_1) await notifyRedemptionInfoDue(idForNotifications, matching);
+  // Redemption-info reminder is NO LONGER sent automatically at Level 1 approval.
+  // Operations sends it from the "Redemption Info Urgent" list (grouped follow-up button).
   // Also let the OTHER admins at the level that was just used know it's
   // already been actioned (e.g. the other Level 3 admins when one Level 3
   // admin approves), so they don't waste time on a deal that's moved on —
@@ -8534,8 +8535,8 @@ document.addEventListener('change', async e => {
     alert(err.message);
   }
 });
-// Sent once at Level 1 approval when delivery is already within 14 days.
-// Later reminders need the daily Power Automate flow. Best effort.
+// (Currently unused: no longer called at Level 1 approval. Operations sends
+// reminders via the grouped follow-up button instead.)
 async function notifyRedemptionInfoDue(dealId, rows){
   try{
     const g = { rows: rows.map(r => ({ values: [Object.assign(r.values[0].slice(), { __redInfo: null })], _sourceTable: r._sourceTable })) };
