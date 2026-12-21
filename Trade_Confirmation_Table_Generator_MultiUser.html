@@ -637,6 +637,14 @@
   details[open] > summary.box-toggle .box-toggle-hint{display:none;}
   .box-toggle-hint{font-size:11px;opacity:.7;font-weight:normal;}
   .l2-delay-box select{width:auto;min-width:220px;flex:none;}
+  /* Fixed light-box colours so text stays readable in dark mode too */
+  .l2-delay-box,.l2-delay-box summary,.l2-delay-box strong{color:#5a3d06;}
+  .l2-delay-box textarea,.l2-delay-box input,.l2-delay-box select{background:#fffdf8;color:#2b1d03;border:1px solid #d4b27a;border-radius:4px;}
+  .l2-delay-box textarea::placeholder,.l2-delay-box input::placeholder{color:#8a7448;opacity:1;}
+  .l2-delay-box button{background:#fffdf8;color:#5a3d06;border:1px solid #b8893a;font-weight:600;opacity:1;}
+  .l2-delay-box button:hover:not(:disabled){background:#f3e2c0;}
+  .l2-delay-box button:disabled{background:#f1e8d6;color:#9a8660;border-color:#d4c3a0;}
+  .l2-update-meta{color:#7a5f2a;}
   .l2-delay-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;}
   /* Hover-only tooltip for the Analysis tab's "unconfirmed Volume range"
      warning icon (see renderAnalysisTab) — the actual, un-averaged range
@@ -9670,10 +9678,10 @@ function renderHistoryTable(el, groups, opts){
       const listHtml = entries.length
         ? '<div style="margin-top:6px;">' + entries.map(e =>
             '<div style="padding:4px 0;border-top:1px solid #e8c99a;">' +
-              '<span style="color:var(--text-secondary);">' + escapeHtml(e.date ? formatStoredDateTime(e.date) : '') + (e.by ? ' · ' + escapeHtml(e.by) : '') + '</span><br>' +
+              '<span class="l2-update-meta">' + escapeHtml(e.date ? formatStoredDateTime(e.date) : '') + (e.by ? ' · ' + escapeHtml(e.by) : '') + '</span><br>' +
               escapeHtmlMultiline(e.text) +
             '</div>').join('') + '</div>'
-        : '<div style="margin-top:4px;color:var(--text-secondary);">No Level 2 updates yet.</div>';
+        : '<div class="l2-update-meta" style="margin-top:4px;">No Level 2 updates yet.</div>';
       let controls = '';
       if(canAct){
         controls = '<div class="l2-update-controls" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'"'+sourceAttr+' style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;">' +
@@ -9683,7 +9691,7 @@ function renderHistoryTable(el, groups, opts){
       }
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<details class="l2-delay-box"'+(needUpdate && canAct ? ' open' : '')+'><summary class="box-toggle"><strong>⏳ Level 2 approval pending'+escapeHtml(waitText)+'</strong>' +
-        (entries.length ? ' <span style="color:var(--text-secondary);">· ' + entries.length + ' update' + (entries.length === 1 ? '' : 's') + '</span>' : '') +
+        (entries.length ? ' <span class="l2-update-meta">· ' + entries.length + ' update' + (entries.length === 1 ? '' : 's') + '</span>' : '') +
         (needUpdate && canAct ? ' <strong style="color:#8a2d1f;">— update required</strong>' : '') +
         ' <span class="box-toggle-hint">(click to view)</span></summary>' +
         (needUpdate && canAct ? '<div style="margin-top:4px;"><strong style="color:#8a2d1f;">An update is required before this deal can be approved.</strong> This deal has waited more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval.</div>' : '') +
@@ -23508,7 +23516,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const g = S.group, status = assetGroupStatus(g), editable = canUpload(g);
     const v = g.rows[0].values[0];
     let note = '';
-    if(status === STATUS_PENDING_DOCS) note = String(v[g.mc.approvedBy2] || '').trim() ? 'Level 2 has approved, but Level 3 is not triggered until the documents are complete. Upload every required document for each device, then submit for Level 3 approval.' : 'Level 1 has approved. Upload every required document for each device, then submit.';
+    if(status === STATUS_PENDING_DOCS) note = String(v[g.mc.approvedBy2] || '').trim() ? 'Level 2 has approved, but Level 3 is not triggered until the documents are complete. Upload every required document for each device, then submit. The documents themselves need no approval: once submitted, it goes straight to Level 3.' : 'Level 1 has approved. Upload every required document for each device, then submit. The documents themselves need no approval. Level 2 only approves the signed agreement, and once it has, Level 3 is triggered straight away because the documents are complete.';
     else if(status === STATUS_PENDING_2) note = S.manifest && S.manifest.submission ? 'Documents submitted. Level 2 can approve at any time; Level 3 is triggered once Level 2 has approved.' : 'Level 1 has approved. You can upload the documents now; this does not hold up Level 2. If they are not complete when Level 2 approves, Level 3 waits until you submit them.';
     else if(status === STATUS_REVERTED_2) note = 'Level 2 sent this back: ' + (v[g.mc.rejectReason] || '(no comment)') + ' Fix the documents and submit again, or use “Edit & resend” if the agreement details are wrong.';
     else note = 'Status: ' + status + '. Documents are read-only.';
@@ -23534,7 +23542,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const changedSince = ret ? Object.keys(S.files || {}).some(k => (S.files[k] || []).some(f => String(f.lastModifiedDateTime || '') > String(ret.at || ''))) : true;
       const problems = (ret && !changedSince ? ['Level 3 sent the documents back: upload or replace the documents they asked for'] : []).concat(incomplete.map(x => 'Device ' + (x.i + 1) + ': ' + x.miss.join(', '))).concat(dup.length ? ['Two devices use the same code: ' + dup.join(', ')] : []).concat(S.manifest.appendix && S.manifest.appendix.status === 'sent' ? [S.manifest.appendix.byBd ? 'Signed addendum appendix not uploaded yet' : 'Signed asset appendix not uploaded yet'] : []);
       html += '<div class="card">' + (problems.length ? '<p class="card-note" style="margin-top:0;white-space:pre-wrap;">Still needed before Level 3 is triggered:\n' + esc(problems.join('\n')) + '</p>' : '<p class="card-note" style="margin-top:0;">All required documents are uploaded.</p>') +
-        '<button type="button" id="adocs-submit"' + (problems.length || busy ? ' disabled' : '') + '>' + (status === STATUS_PENDING_2 ? 'Submit documents' : 'Submit for ' + (String(v[g.mc.approvedBy2] || '').trim() ? 'Level 3' : 'Level 2') + ' approval') + '</button></div>';
+        '<button type="button" id="adocs-submit"' + (problems.length || busy ? ' disabled' : '') + '>' + 'Submit documents' + '</button></div>';
     }
     if(canReopen(g)){
       html += '<div class="card"><p class="card-note" style="margin-top:0;">Documents or details missing? Send this back to BD to fill in the setup and upload the files again. At Pending Level 2 this only reopens the documents (Level 2 is not held up); at Pending Level 3 it returns to Pending Documents.</p>' +
@@ -23842,7 +23850,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const l2Done = !!String(S.group.rows[0].values[0][S.group.mc.approvedBy2] || '').trim();
     const stayAtL2 = assetGroupStatus(S.group) === STATUS_PENDING_2;
     const toStatus = stayAtL2 ? STATUS_PENDING_2 : (l2Done ? STATUS_PENDING_3 : STATUS_PENDING_2), toLabel = toStatus === STATUS_PENDING_3 ? 'Level 3' : 'Level 2';
-    if(!confirm(stayAtL2 ? 'Submit the documents of Asset ID ' + S.assetId + '?\n\nLevel 2 approval is not held up. Once Level 2 approves, it goes to Level 3 straight away because the documents are complete.\n\nDocuments become read-only once submitted.' : 'Submit Asset ID ' + S.assetId + ' for ' + toLabel + ' approval?\n\nDocuments become read-only once submitted.')) return;
+    if(!confirm(stayAtL2 ? 'Submit the documents of Asset ID ' + S.assetId + '?\n\nLevel 2 approval is not held up. Once Level 2 approves, it goes to Level 3 straight away because the documents are complete.\n\nDocuments become read-only once submitted.' : 'Submit the documents of Asset ID ' + S.assetId + '?\n\nThe documents need no approval. ' + (toStatus === STATUS_PENDING_3 ? 'It goes straight to Level 3.' : 'Level 2 still approves the signed agreement; once it does, it goes to Level 3 straight away because the documents are complete.') + '\n\nDocuments become read-only once submitted.')) return;
     let submitted = false;
     await change('Checking documents…', async () => {
       const g = S.group, fromStatus = assetGroupStatus(g);
@@ -23868,7 +23876,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const live = await findAssetRowGroupLive(S.assetId);
       if(!live || assetGroupStatus(live) !== fromStatus) throw new Error('This agreement changed while you were submitting. Please reopen it and try again.');
       const mc = live.mc, first = live.rows[0].values[0];
-      let entry = (stayAtL2 ? 'Documents submitted (Level 2 approval not held up) on ' : 'Documents submitted for ' + toLabel + ' approval on ') + auditTimestampLabel() + ' by ' + currentAccount.username;
+      let entry = (stayAtL2 ? 'Documents submitted (Level 2 approval not held up) on ' : 'Documents submitted (no approval needed; next: ' + toLabel + ') on ') + auditTimestampLabel() + ' by ' + currentAccount.username;
       if(fromStatus === STATUS_REVERTED_2 && first[mc.rejectReason]) entry += '\nAdmin Level 2’s comment: ' + first[mc.rejectReason];
       const prior = String(first[mc.description] || '').trim();
       let history = prior ? prior + '\n\n---\n\n' + entry : entry;
@@ -23885,7 +23893,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       S.group = await findAssetRowGroupLive(S.assetId);
       if(!stayAtL2) await notifyNextApproverAsset(toStatus, S.assetId, String(first[mc.specialRemarks] || ''));
       refreshAssetQueueAndHistoryUi();
-      return (stayAtL2 ? 'Documents submitted. Level 2 can approve at any time; Level 3 is triggered once Level 2 has approved.' : 'Submitted for ' + toLabel + ' approval.') + sf2Warn;
+      return (stayAtL2 ? 'Documents submitted. Level 2 can approve at any time; Level 3 is triggered once Level 2 has approved.' : 'Documents submitted. ' + (toStatus === STATUS_PENDING_3 ? 'Waiting for Level 3 approval.' : 'Level 2 approves the agreement next, then it goes to Level 3.')) + sf2Warn;
     });
     if(submitted) render();
   }
