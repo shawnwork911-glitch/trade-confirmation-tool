@@ -22984,7 +22984,24 @@ async function graphFetchAll(path){
       })
     };
   }
-  async function readManifest(folder, st){
+  /* A device keeps its saved setup even if its row id changed (for example after "Edit & resend"): match it by owner / coordinate / address, or as the only one left. */
+  function adoptOrphans(g, manifest){
+    const rowUids = g.rows.map((r, k) => uidOf(g, k)), orphans = Object.keys(manifest.devices).filter(k => rowUids.indexOf(k) < 0);
+    if(!orphans.length) return manifest;
+    const open = rowUids.map((u, k) => k).filter(k => !manifest.devices[rowUids[k]]);
+    open.forEach(k => {
+      const fp = fingerprint(g, k);
+      let key = orphans.find(o => manifest.devices[o].print && manifest.devices[o].print === fp);
+      if(!key && orphans.length === 1 && open.length === 1) key = orphans[0];
+      if(key){ manifest.devices[rowUids[k]] = manifest.devices[key]; delete manifest.devices[key]; orphans.splice(orphans.indexOf(key), 1); }
+    });
+    return manifest;
+  }
+  async function readManifest(folder, st, g){
+    const m = await readManifestRaw(folder, st);
+    return g ? adoptOrphans(g, m) : m;
+  }
+  async function readManifestRaw(folder, st){
     st = st || CTX; const driveId = st.driveId, token = await getAccessToken(GRAPH_SCOPES);
     const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + driveId + '/root:/' + ropsEncodePath(st.root + '/' + folder + '/' + MANIFEST) + ':/content', { headers:{ Authorization:'Bearer ' + token } });
     if(res.status === 404) return { devices:{} };
@@ -23446,16 +23463,43 @@ function appxOpenEditor(g, assetId, onUse, opts){
     }
     return h;
   }
+  /* Folders that already exist for a device that has no saved setup yet: <BD folder>/<Company>/SRE_AAA_123 (or the older SRE_AAA123 next to the record). */
+  async function findExisting(st, folder, manifest, group){
+    const out = {}, claimed = new Set(Object.keys(manifest.devices).map(k => manifest.devices[k]).filter(d => d.short && d.num).map(d => d.short + d.num));
+    for(let i = 0; i < group.rows.length; i++){
+      const uid = uidOf(group, i), saved = manifest.devices[uid];
+      if(saved && saved.short && saved.num) continue;
+      const comp = ropsSafeFolderPart(defaultSetup(group, i).company), paths = [st.root + '/' + folder];
+      if(comp) paths.unshift(st.root + '/' + comp);
+      const seen = new Set(), cands = [];
+      for(const path of paths){
+        for(const k of await listChildren(st.driveId, path)){
+          const m = k.folder && /^SRE_([A-Za-z]{3})_?(\d{3})$/.exec(k.name); if(!m) continue;
+          const short = m[1].toUpperCase(), num = m[2];
+          if(claimed.has(short + num) || seen.has(short + num)) continue;
+          seen.add(short + num); cands.push({ short, num });
+        }
+      }
+      if(cands.length) out[uid] = cands;
+    }
+    return out;
+  }
+  function useFound(card, i, k){
+    const uid = card.dataset.uid, x = ((S.found || {})[uid] || [])[k]; if(!x) return;
+    const c = Object.assign({}, setupOf(S.group, i), { short: x.short, num: x.num });
+    change('Saving…', async () => { storeSetup(S.group, i, c); await writeManifest(); if(S.found) delete S.found[uid]; return 'Using the existing folder SRE_' + x.short + '_' + x.num + '.'; });
+  }
   async function loadState(assetId, group){
     const store = await storeForGroup(group); CTX = store;
     const folder = await agreementFolder(assetId, canUpload(group), store);
-    const manifest = await readManifest(folder, store);
+    const manifest = await readManifest(folder, store, group);
+    const found = await findExisting(store, folder, manifest, group).catch(err => { console.warn('existing folders not looked up', err); return {}; });
     const files = await loadFiles(group, folder, manifest, store);
     let signoff = null;
     if(assetGroupStatus(group) === gateStage(group)){ try{ signoff = await signoffState(assetId, group); }catch(e){ console.warn('sign-off not read', e); } }
     const appx = await loadAppx(store, folder);
     const agr = await loadAgr(store, folder);
-    return { assetId, group, folder, store, manifest, files, appx, agr, check: await readCheck(folder, store), signoff };
+    return { assetId, group, folder, store, manifest, files, appx, agr, found, check: await readCheck(folder, store), signoff };
   }
 
   /* ---------- rendering ---------- */
@@ -23500,6 +23544,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(c.stale && files.length) html += '<div class="rops-status show err">This device\'s owner or site details changed after these files were uploaded. Check them' +
       (editable ? ', then remove any that belong to another device. <button type="button" class="secondary small-btn" data-confirm="1">These files are for this device</button>' : '.') + '</div>';
     if(editable && files.length) html += '<p class="rops-note" style="margin:6px 0 0;">Remove this device\'s files to change its setup.</p>';
+    const fnd = (S.found && S.found[uid]) || [];
+    if(editable && fnd.length && !codeValid(c)) html += '<p class="rops-note" style="margin:6px 0 0;"><b>Existing folder found for this company:</b> ' + fnd.map((x, k) => '<button type="button" class="secondary small-btn" data-use="' + k + '">Use SRE_' + esc(x.short) + '_' + esc(x.num) + '</button>').join(' ') + ' This fills the shortform and numbering, so they do not have to be typed again.</p>';
     if(!codeValid(c) || !docs.length){
       html += '<p class="empty-note">Enter the shortform and numbering and choose the type to see the required documents.</p></div>';
       return html;
@@ -23921,7 +23967,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
         ropsShowStatus('adocs-status', 'Reopening ' + (n + 1) + ' of ' + list.length + ' (' + id + ')…', true);
         try{
           let submitted = false;
-          try{ const st = await storeForGroup(list[n]); const m = await readManifest(await agreementFolder(id, false, st), st); submitted = !!m.submission; }catch(e){ /* no record = old flow */ }
+          try{ const st = await storeForGroup(list[n]); const m = await readManifest(await agreementFolder(id, false, st), st, list[n]); submitted = !!m.submission; }catch(e){ /* no record = old flow */ }
           if(submitted){ skipped++; continue; }
           const live = await findAssetRowGroupLive(id);
           if(!live || assetGroupStatus(live) !== STATUS_PENDING_2){ skipped++; continue; }
@@ -24005,7 +24051,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
         try{
           const st = await storeForGroup(g);
           const folder = await agreementFolder(g.assetId, false, st);
-          const manifest = await readManifest(folder, st);
+          const manifest = await readManifest(folder, st, g);
           for(let i = 0; i < g.rows.length; i++){
             if(!manifest.devices[uidOf(g, i)]) continue;
             const c = setupFrom(manifest, g, i);
@@ -24329,7 +24375,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     try{
       const st = await storeForGroup(group);
       const folder = await agreementFolder(assetId, false, st);
-      const manifest = await readManifest(folder, st);
+      const manifest = await readManifest(folder, st, group);
       if(!manifest.submission) return false;
       if(manifest.appendix && manifest.appendix.status === 'sent') return false;
       const files = await loadFiles(group, folder, manifest, st);
@@ -24345,7 +24391,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const group = { assetId, mc, rows: rows.map(r => ({ values:[r] })) };
       const st = await storeForName(String(rows[0][mc.bdInCharge] || '').trim());
       const folder = await agreementFolder(assetId, true, st);
-      const manifest = await readManifest(folder, st);
+      const manifest = await readManifest(folder, st, group);
       const files = await loadFiles(group, folder, manifest, st);
       const complete = !(manifest.appendix && manifest.appendix.status === 'sent') && group.rows.every((r, i) => {
         const uid = uidOf(group, i);
@@ -24581,6 +24627,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const i = Number(card.dataset.i), c = setupOf(S.group, i), docs = checklist(c);
     if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
     else if(b.dataset.link) linkOpen(card);
+    else if(b.dataset.use !== undefined) useFound(card, i, Number(b.dataset.use));
     else if(b.dataset.read) readDocs(i);
     else if(b.dataset.savedetails) saveDetails(card);
     else if(b.dataset.confirm) change('Saving…', async () => { c.stale = false; storeSetup(S.group, i, c); await writeManifest(); });
