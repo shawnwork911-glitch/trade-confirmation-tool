@@ -24230,9 +24230,9 @@ function appxOpenEditor(g, assetId, onUse, opts){
   $('adocs-body').addEventListener('click', e => {
     const b = e.target.closest('button'); if(!b) return;
     if(b.id === 'adocs-reopen-all'){ reopenAllPending2(); return; }
+    if(b.id === 'adocs-migrate'){ moveOlderFiles(); return; }
     if(!S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
-    if(b.id === 'adocs-migrate'){ moveOlderFiles(); return; }
     if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
     if(b.id === 'adocs-return'){ returnToBd(); return; }
     if(b.id === 'adocs-appx-send'){ sendAppendix(); return; }
