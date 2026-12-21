@@ -17670,13 +17670,8 @@ async function onNotifPanelClick(e){
     }
 
     for(let i=1;i<=productCount;i++){
-      if(!val('asset-p'+i+'-owner')){ missing.push({section:'Device', label:'Device '+i+' — Device Owner Name'}); markMissing('asset-p'+i+'-owner'); }
-      [['scheme-type','Scheme Type'],['capacity','Capacity (MWac)'],['coordinate','Coordinate'],['asset-address','Asset Address Line'],['asset-city','Asset City, State/Province']].forEach(([sfx,label])=>{
-        if(!val('asset-p'+i+'-'+sfx)){ missing.push({section:'Device', label:'Device '+i+' — '+label}); markMissing('asset-p'+i+'-'+sfx); }
-      });
-      if(!val('asset-p'+i+'-rec-start')){ missing.push({section:'Device', label:'Device '+i+' — REC Issuance start date'}); markMissing('asset-p'+i+'-rec-start'); }
-      if(!val('asset-p'+i+'-rec-end')){ missing.push({section:'Device', label:'Device '+i+' — REC Issuance end date'}); markMissing('asset-p'+i+'-rec-end'); }
-      if(!val('asset-p'+i+'-cod')){ missing.push({section:'Device', label:'Device '+i+' — COD'}); markMissing('asset-p'+i+'-cod'); }
+      // Device Owner Name, Scheme Type, Capacity, Coordinate, address, city and the
+      // REC issuance / COD dates are optional: the agreement can be submitted with them empty.
       if(agreementType === 'Self Manage' && !assetUsageOf(i)){ missing.push({section:'Device', label:'Device '+i+' — Device Usage (tick Self-Consumption or Openly Traded)'}); markMissing('asset-p'+i+'-usage'); }
     }
     return missing;
@@ -22879,7 +22874,8 @@ async function graphFetchAll(path){
     'jessie wong': '3.SG ASSETS/BD/JESSIE/01_Jessie Asset Registration',
     'roseanne png': '3.SG ASSETS/BD/Roseanne/01_Roseanne Asset Registration',
     'sharon lim': '3.SG ASSETS/BD/SHARON/01_Sharon Asset Registration',
-    'tm lim': '3.SG ASSETS/BD/TSU MAY/01_TM Asset Registration'
+    'tm lim': '3.SG ASSETS/BD/TSU MAY/01_TM Asset Registration',
+    'thao': '4.VN ASSETS/BD/THAO/1. Asset Registration/Thao - Asset Registration Folder'
   };
   let assetLibId = null, CTX = null;   // CTX = { driveId, root } of the open agreement
   async function libDrive(){
@@ -23031,6 +23027,7 @@ async function graphFetchAll(path){
   }
   /* What still blocks Level 2 for one device (empty list = complete). */
   function missingFor(c, files){
+    if(!hasCompany(c)) return ['Company name'];
     if(!codeValid(c)) return ['Company shortform and numbering'];
     const docs = checklist(c);
     if(!docs.length) return ['Registry, country and type'];
@@ -23054,13 +23051,14 @@ async function graphFetchAll(path){
     if(m){ if(!info.short) info.short = m[1].toUpperCase(); info.registry = m[2].toUpperCase(); info.country = m[3].toUpperCase(); info.type = m[4].toUpperCase().replace(/_M\d+$/, ''); }
     if(!((ROPS_RENAME_CHECKLISTS[info.registry] || {})[info.country] || {})[info.type]){ info.registry = info.country = info.type = ''; }
     info.files = kids.filter(x => x.file && !/^_company__/i.test(x.name)).length;
+    info.master = kids.some(k => k.folder && /^SRE_[A-Za-z]{3}_\d{3}$/.test(k.name));
     return info;
   }
   async function oldFolderCandidates(st){
     const top = await listChildren(st.driveId, st.root);
     const cand = top.filter(k => k.folder && !/^A[A-Z]*\d+-\d{3}$/.test(k.name) && !/^_/.test(k.name) && !/^SRE_/.test(k.name));
     const out = []; let n = 0;
-    const worker = async () => { while(n < cand.length){ const k = cand[n++]; try{ out.push(Object.assign(parseOldFolder(k.name, await listChildren(st.driveId, st.root + '/' + k.name)), { id:k.id })); }catch(e){ console.warn('folder not read', k.name, e); } } };
+    const worker = async () => { while(n < cand.length){ const k = cand[n++]; try{ const info = parseOldFolder(k.name, await listChildren(st.driveId, st.root + '/' + k.name)); if(!info.master) out.push(Object.assign(info, { id:k.id })); }catch(e){ console.warn('folder not read', k.name, e); } } };
     await Promise.all([worker(), worker(), worker(), worker()]);
     return out;
   }
@@ -23119,21 +23117,53 @@ async function graphFetchAll(path){
   async function linkRun(i, x, c2){
     await change('Linking ' + x.name + '…', async () => {
       const st = S.store, code = 'SRE_' + c2.short + c2.num;
-      const exist = (await listChildren(st.driveId, st.root + '/' + S.folder + '/' + code)).filter(f => f.file);
-      if(exist.length) throw new Error(code + ' already has files in this agreement. Remove them first, or use a different code.');
+      const code2 = 'SRE_' + c2.short + '_' + c2.num;
+      if(!hasCompany(c2)) throw new Error('Enter the company name for this device first. It becomes the master folder name.');
+      const exist = (await listChildren(st.driveId, devicePath(st, c2))).filter(f => f.file);
+      if(exist.length) throw new Error(code2 + ' already has files for this company. Remove them first, or use a different code.');
       storeSetup(S.group, i, c2);
-      await writeManifest();   // also creates the agreement folder if it is new
-      const dest = await graphFetch('/drives/' + st.driveId + '/root:/' + ropsEncodePath(st.root + '/' + S.folder));
-      await graphFetch('/drives/' + st.driveId + '/items/' + x.id, { method:'PATCH', body: JSON.stringify({ parentReference:{ id: dest.id }, name: code, '@microsoft.graph.conflictBehavior':'replace' }) });
-      return 'Linked ' + x.name + ' as ' + code + '. Check the list below and upload what is still missing.';
+      await writeManifest();
+      const dest = await ensureFolderPath(st, ropsSafeFolderPart(c2.company));
+      await graphFetch('/drives/' + st.driveId + '/items/' + x.id, { method:'PATCH', body: JSON.stringify({ parentReference:{ id: dest.id }, name: code2, '@microsoft.graph.conflictBehavior':'replace' }) });
+      return 'Linked ' + x.name + ' as ' + code2 + '. Check the list below and upload what is still missing.';
     });
+  }
+  /* Where a device's files live: <BD folder> / <Company name> / SRE_<3 letters>_<3 digits>.
+     (Older uploads sit in <BD folder> / <Asset ID> / SRE_<3 letters><3 digits> until "Move older files" is run;
+     they are still listed so nothing looks missing.) */
+  const deviceRel = c => ropsSafeFolderPart(c.company) + '/SRE_' + c.short + '_' + c.num;
+  const devicePath = (st, c) => st.root + '/' + deviceRel(c);
+  const legacyDevicePath = (st, folder, c) => st.root + '/' + folder + '/SRE_' + c.short + c.num;
+  const hasCompany = c => !!ropsSafeFolderPart(c && c.company);
+  async function getItemByPath(st, path){
+    try{ return await graphFetch('/drives/' + st.driveId + '/root:/' + ropsEncodePath(path)); }
+    catch(err){ if(/Graph 404/.test(String(err && err.message))) return null; throw err; }
+  }
+  /* Create each missing folder along rel (relative to st.root) and return the last one. */
+  async function ensureFolderPath(st, rel){
+    let cur = st.root, item = await getItemByPath(st, cur);
+    if(!item) throw new Error('The BD folder ' + st.root + ' was not found.');
+    for(const part of rel.split('/').filter(Boolean)){
+      const next = cur + '/' + part;
+      let nx = await getItemByPath(st, next);
+      if(!nx){
+        try{ nx = await graphFetch('/drives/' + st.driveId + '/items/' + item.id + '/children', { method:'POST', body: JSON.stringify({ name: part, folder:{}, '@microsoft.graph.conflictBehavior':'fail' }) }); }
+        catch(err){ nx = await getItemByPath(st, next); if(!nx) throw err; }
+      }
+      cur = next; item = nx;
+    }
+    return item;
   }
   async function loadFiles(g, folder, manifest, st){
     st = st || CTX; const driveId = st.driveId;
     const files = {};
     await Promise.all(g.rows.map(async (r, i) => {
       const c = manifest.devices[uidOf(g, i)];
-      files[uidOf(g, i)] = c && codeValid(c) ? (await listChildren(driveId, st.root + '/' + folder + '/SRE_' + c.short + c.num)).filter(x => x.file) : [];
+      if(!(c && codeValid(c))){ files[uidOf(g, i)] = []; return; }
+      const cur = hasCompany(c) ? (await listChildren(driveId, devicePath(st, c))).filter(x => x.file) : [];
+      const old = (await listChildren(driveId, legacyDevicePath(st, folder, c))).filter(x => x.file);
+      const seen = new Set(cur.map(x => x.id));
+      files[uidOf(g, i)] = cur.concat(old.filter(x => !seen.has(x.id)));
     }));
     return files;
   }
@@ -23512,7 +23542,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const body = $('adocs-body'); if(!body) return;
     const bulkN = 0 && currentUserRole === 'superadmin' ? buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId) && assetGroupStatus(g) === STATUS_PENDING_2 && !signFirst(g)).length : 0;
     const bulk = bulkN ? '<div class="card"><p class="card-note" style="margin-top:0;">' + bulkN + ' agreement(s) are at Pending Level 2. Agreements that went to Level 2 before the documents step (no documents submitted) can be sent back to Pending Documents in one go. Agreements whose documents were already submitted through the new step are skipped.</p><button type="button" class="secondary" id="adocs-reopen-all"' + (busy ? ' disabled' : '') + '>Reopen all old Pending Level 2 for BD documents</button></div>' : '';
-    if(!S){ body.innerHTML = bulk; return; }
+    const mig = currentUserRole === 'superadmin' ? '<div class="card"><p class="card-note" style="margin-top:0;">Files uploaded before the folder change are in &lt;BD folder&gt; / &lt;Asset ID&gt; / SRE_AAA123. This moves each device folder of every agreement to &lt;BD folder&gt; / &lt;Company name&gt; / SRE_AAA_123. Nothing is deleted, and you see the number of folders before anything moves.</p><button type="button" class="secondary" id="adocs-migrate"' + (busy ? ' disabled' : '') + '>Move older files to company folders</button></div>' : '';
+    if(!S){ body.innerHTML = bulk + mig; return; }
     const g = S.group, status = assetGroupStatus(g), editable = canUpload(g);
     const v = g.rows[0].values[0];
     let note = '';
@@ -23604,6 +23635,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const picked = Array.from(fileList);
     await change('Uploading…', async () => {
       const existing = S.files[uid] || [];
+      if(!hasCompany(c)) throw new Error('Enter the company name for this device first. It becomes the master folder name.');
       if(picked.some(f => f.size > MAX_BYTES)) throw new Error('Each file must be 100 MB or smaller.');
       if(ropsIsAssetPhotoCategory(category) && picked.some(f => !ropsAssetPhotoFileIsValid(f))) throw new Error('Asset Photo files must be JPG or JPEG.');
       const room = ropsCategoryMaxFiles(category) - filesFor(existing, category).length;
@@ -23620,7 +23652,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
         while(taken.has(name.toLowerCase())) name = ropsBuildFilename(file, storage, ++n, null, c);
         taken.add(name.toLowerCase());
         ropsShowStatus('adocs-status', 'Uploading ' + name + '…', true);
-        await uploadFile(S.store.root + '/' + S.folder + '/SRE_' + c.short + c.num, name, file, S.store);
+        await uploadFile(devicePath(S.store, c), name, file, S.store);
         items.push(sf2Item(c, category, uid, file, owner));
       }
       try{ await window.sf2rRegisterFromItems(items); }
@@ -23677,6 +23709,62 @@ function appxOpenEditor(g, assetId, onUse, opts){
       busy = false; $('adocs-body').classList.remove('busy');
     }
     ropsShowStatus('adocs-status', 'Reopened ' + done + ', skipped ' + skipped + (failed.length ? ', failed ' + failed.length + ': ' + failed.join('; ') : '') + '.', !failed.length);
+    S = null; render();
+  }
+
+  /* One-off: move device folders from <BD>/<Asset ID>/SRE_AAA123 to <BD>/<Company name>/SRE_AAA_123 (Super Admin). */
+  async function moveOlderFiles(){
+    if(busy || currentUserRole !== 'superadmin') return;
+    busy = true; $('adocs-body').classList.add('busy');
+    const plan = [], failed = [];
+    let moved = 0, files = 0;
+    try{
+      await ensureFreshAssetWorkbookSession();
+      const groups = buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId));
+      for(let n = 0; n < groups.length; n++){
+        const g = groups[n];
+        ropsShowStatus('adocs-status', 'Scanning ' + (n + 1) + ' of ' + groups.length + ' (' + g.assetId + ')…', true);
+        try{
+          const st = await storeForGroup(g);
+          const folder = await agreementFolder(g.assetId, false, st);
+          const manifest = await readManifest(folder, st);
+          for(let i = 0; i < g.rows.length; i++){
+            if(!manifest.devices[uidOf(g, i)]) continue;
+            const c = setupFrom(manifest, g, i);
+            if(!codeValid(c) || !hasCompany(c)) continue;
+            const kids = await listChildren(st.driveId, legacyDevicePath(st, folder, c));
+            const nf = kids.filter(k => k.file).length;
+            if(nf) plan.push({ assetId: g.assetId, st, folder, c, nf });
+          }
+        }catch(err){ failed.push(g.assetId + ' (' + err.message + ')'); }
+      }
+      if(!plan.length){ ropsShowStatus('adocs-status', 'Nothing to move: no device folder is in the old layout.' + (failed.length ? ' Could not read: ' + failed.join('; ') : ''), !failed.length); return; }
+      const total = plan.reduce((a, x) => a + x.nf, 0);
+      if(!confirm('Move ' + plan.length + ' device folder(s) (' + total + ' files) to <BD folder> / <Company name> / SRE_AAA_123?\n\nNothing is deleted.' + (failed.length ? '\n\n' + failed.length + ' agreement(s) could not be read and are skipped.' : ''))){ ropsShowStatus('adocs-status', 'Cancelled. Nothing was moved.', true); return; }
+      for(let n = 0; n < plan.length; n++){
+        const x = plan[n], st = x.st, c = x.c, driveId = st.driveId;
+        ropsShowStatus('adocs-status', 'Moving ' + (n + 1) + ' of ' + plan.length + ' (' + x.assetId + ' · SRE_' + c.short + c.num + ')…', true);
+        try{
+          const legacy = await getItemByPath(st, legacyDevicePath(st, x.folder, c));
+          if(!legacy) continue;
+          const master = await ensureFolderPath(st, ropsSafeFolderPart(c.company));
+          const target = await getItemByPath(st, devicePath(st, c));
+          if(!target){
+            await graphFetch('/drives/' + driveId + '/items/' + legacy.id, { method:'PATCH', body: JSON.stringify({ parentReference:{ id: master.id }, name: 'SRE_' + c.short + '_' + c.num }) });
+          }else{
+            const kids = await listChildren(driveId, legacyDevicePath(st, x.folder, c));
+            for(const k of kids){
+              await graphFetch('/drives/' + driveId + '/items/' + k.id, { method:'PATCH', body: JSON.stringify({ parentReference:{ id: target.id }, '@microsoft.graph.conflictBehavior':'rename' }) });
+            }
+            if(!(await listChildren(driveId, legacyDevicePath(st, x.folder, c))).length) await graphFetch('/drives/' + driveId + '/items/' + legacy.id, { method:'DELETE' });
+          }
+          moved++; files += x.nf;
+        }catch(err){ console.error(err); failed.push(x.assetId + ' SRE_' + c.short + c.num + ' (' + err.message + ')'); }
+      }
+    }finally{
+      busy = false; $('adocs-body').classList.remove('busy');
+    }
+    ropsShowStatus('adocs-status', 'Moved ' + moved + ' device folder(s), ' + files + ' files.' + (failed.length ? ' Not done (' + failed.length + '): ' + failed.join('; ') : ''), !failed.length);
     S = null; render();
   }
 
@@ -24144,6 +24232,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(b.id === 'adocs-reopen-all'){ reopenAllPending2(); return; }
     if(!S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
+    if(b.id === 'adocs-migrate'){ moveOlderFiles(); return; }
     if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
     if(b.id === 'adocs-return'){ returnToBd(); return; }
     if(b.id === 'adocs-appx-send'){ sendAppendix(); return; }
