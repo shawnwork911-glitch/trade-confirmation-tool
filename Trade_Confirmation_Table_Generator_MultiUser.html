@@ -2404,6 +2404,15 @@ const MC = {
 const COL_COUNT = 59;
 const L2_DELAY_THRESHOLD_DAYS = 3;
 const L2_DELAY_REASONS = ['Under Negotiation', 'Pending Counterpart Signature', 'Other'];
+// RECs (TradeDealLog) only: instead of the dropdown above, Level 2 writes
+// free-text status updates while a deal sits at Pending Level 2 (open from the
+// moment Level 1 approves until Level 2 approves). Every update is appended to
+// the existing "L2 Delay Remark" column as one line "<ISO time> | <by> | <text>"
+// and the "L2 Delay Reason" column is set to L2_UPDATE_MARKER, so NO new
+// SharePoint columns are needed. "L2 Delay Set By/Date" hold the latest update.
+// Old dropdown reasons already on file are shown as the first entry.
+const L2_UPDATE_MARKER = 'Status update';
+const L2_UPDATE_MAX_CHARS = 1000;
 // Header names of the four Level 2 waiting reason columns, identical in
 // TradeDealLog and CCDealLog. Matched case-insensitively, ignoring extra spaces.
 const L2_DELAY_COLUMN_NAMES = { reason:'L2 Delay Reason', remark:'L2 Delay Remark', by:'L2 Delay Set By', date:'L2 Delay Set Date' };
@@ -6144,6 +6153,57 @@ function l2DelayReasonText(info){
   if(!info) return '';
   return info.reason === 'Other' ? ('Other' + (info.remark ? ' — ' + info.remark : '')) : info.reason;
 }
+// All Level 2 updates recorded on a deal, oldest first: [{date, by, text}].
+// Reads the new log format, and still shows an old dropdown reason as one entry.
+function l2UpdateEntries(v){
+  const l2 = v && v.__l2;
+  if(!l2) return [];
+  const reason = String(l2.reason || '').trim();
+  if(!reason) return [];
+  if(reason !== L2_UPDATE_MARKER){
+    const info = l2DelayInfo(v);
+    return info ? [{date: info.date, by: info.by, text: l2DelayReasonText(info)}] : [];
+  }
+  const out = [];
+  String(l2.remark || '').split(/\r?\n/).forEach(line=>{
+    if(!line.trim()) return;
+    const m = line.match(/^(\S+) \| (.*?) \| ([\s\S]*)$/);
+    out.push(m ? {date: m[1], by: m[2], text: m[3]} : {date:'', by:'', text: line});
+  });
+  return out;
+}
+function l2EntriesToRemark(entries){
+  return entries.map(e => (e.date || '') + ' | ' + (e.by || '') + ' | ' + String(e.text || '').replace(/\s*[\r\n]+\s*/g, ' ').trim()).join('\n');
+}
+// RECs only: append one free-text Level 2 update (see L2_UPDATE_MARKER).
+async function saveL2StatusUpdate(dealId, tableName, text){
+  if(!dealId) return;
+  tableName = tableName === CC_LOG_TABLE_NAME ? CC_LOG_TABLE_NAME : STANDARD_LOG_TABLE_NAME;
+  text = String(text || '').replace(/\s*[\r\n]+\s*/g, ' ').trim();
+  if(!text) throw new Error('Please write the update first.');
+  if(text.length > L2_UPDATE_MAX_CHARS) throw new Error('Please keep the update under ' + L2_UPDATE_MAX_CHARS + ' characters.');
+  await ensureFreshWorkbookSession();
+  const rows = await getCanonicalTableRows(tableName);
+  const matching = rows.filter(r => String(r.values[0][MC.dealId] || '').trim() === dealId).sort((a,b)=> a.index - b.index);
+  if(!matching.length) throw new Error('Could not find this deal anymore — please refresh and try again.');
+  const status = matching[0].values[0][MC.status];
+  if(status !== STATUS_PENDING_2) throw new Error('This deal is no longer Pending Level 2 (it is now: ' + (status || 'unknown') + ') — please refresh.');
+  if(!canActOnStatus(status)) throw new Error('Only a Level 2 admin can add an update.');
+  await getTableColumnCount(tableName, true); // fresh header names
+  if(!l2ColumnIndexes(tableName)){
+    throw new Error('The TradeDealLog table in SharePoint is missing these column(s): ' + missingL2ColumnNames(tableName).map(n => '"' + n + '"').join(', ') + '. Check the header spelling matches exactly and that the columns are inside the table, then try again.');
+  }
+  const nowIso = new Date().toISOString();
+  const entries = l2UpdateEntries(matching[0].values[0]);
+  entries.push({date: nowIso, by: currentAccount.username, text});
+  const remark = l2EntriesToRemark(entries);
+  if(remark.length > 30000) throw new Error('This deal\'s update log is full — please contact the admin.');
+  const l2 = { reason: L2_UPDATE_MARKER, remark, by: currentAccount.username, date: nowIso };
+  for(const r of matching){
+    await updateCanonicalTableRow(tableName, r.index, r.values[0].slice(), l2);
+  }
+  await loadHistory();
+}
 async function saveL2DelayReason(dealId, tableName, reason, remark){
   if(!dealId) return;
   tableName = tableName === CC_LOG_TABLE_NAME ? CC_LOG_TABLE_NAME : STANDARD_LOG_TABLE_NAME;
@@ -6800,7 +6860,7 @@ async function approveDeal(dealId, file, transferOverrides){
     // waiting reason on file before they can be approved — see
     // saveL2DelayReason. Checked against the freshly re-read row.
     if(isL2Overdue(matching[0].values[0], currentStatus) && !l2DelayInfo(matching[0].values[0])){
-      throw new Error('This deal has been waiting more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval. Please select and save a Level 2 delay reason in the Approval queue before approving.');
+      throw new Error('This deal has been waiting more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval. Please ' + (dealLogTableName() === CC_LOG_TABLE_NAME ? 'select and save a Level 2 delay reason' : 'add a Level 2 status update') + ' in the Approval queue before approving.');
     }
     if(!agreementFiles.length) throw new Error('Please attach the signed agreement before approving at Level 2.');
     // Apply whatever was typed into the modal's Receiving Account inputs
@@ -9098,7 +9158,12 @@ function buildDealTimelineSteps(v, status, rows){
   // While still Pending Level 2 and past the threshold with no reason yet,
   // an "overdue" placeholder shows instead so the wait is visible.
   const delay = l2DelayInfo(v);
-  if(delay){
+  if(delay && delay.reason === L2_UPDATE_MARKER){
+    // RECs: one dot per Level 2 status update, each with its own timestamp.
+    l2UpdateEntries(v).forEach(e=>{
+      steps.push({label:'Level 2 update', date: e.date, by: e.by, state:'onhold', note: e.text, reason: e.text});
+    });
+  } else if(delay){
     steps.push({label:'Level 2 on hold: ' + delay.reason, date: delay.date, by: delay.by, state:'onhold',
       note: delay.reason === 'Other' ? delay.remark : '', reason: l2DelayReasonText(delay)});
   } else if(isL2Overdue(v, status)){
@@ -9594,7 +9659,37 @@ function renderHistoryTable(el, groups, opts){
     // (canAct — admin2/superadmin in the Approval queue); read-only for
     // everyone else. After Level 2 approves it lives on in the Deal Timeline.
     const l2Delay = l2DelayInfo(v);
-    if(status === STATUS_PENDING_2 && (l2Delay || isL2Overdue(v, status))){
+    // RECs: Level 2 status update log, open for the whole of Pending Level 2
+    // (from Level 1 approval until Level 2 approves). Carbon Credit keeps the
+    // dropdown below.
+    if(status === STATUS_PENDING_2 && rowSourceTable !== CC_LOG_TABLE_NAME){
+      const waitDays = l2WaitingDays(v);
+      const waitText = isNaN(waitDays) ? '' : (' — waiting ' + waitDays + ' day' + (waitDays === 1 ? '' : 's') + ' since Level 1 approval');
+      const entries = l2UpdateEntries(v);
+      const needUpdate = !entries.length && isL2Overdue(v, status);
+      const listHtml = entries.length
+        ? '<div style="margin-top:6px;">' + entries.map(e =>
+            '<div style="padding:4px 0;border-top:1px solid #e8c99a;">' +
+              '<span style="color:var(--text-secondary);">' + escapeHtml(e.date ? formatStoredDateTime(e.date) : '') + (e.by ? ' · ' + escapeHtml(e.by) : '') + '</span><br>' +
+              escapeHtmlMultiline(e.text) +
+            '</div>').join('') + '</div>'
+        : '<div style="margin-top:4px;color:var(--text-secondary);">No Level 2 updates yet.</div>';
+      let controls = '';
+      if(canAct){
+        controls = '<div class="l2-update-controls" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'"'+sourceAttr+' style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;">' +
+          '<textarea class="l2-update-text" rows="2" maxlength="'+L2_UPDATE_MAX_CHARS+'" placeholder="Write a status update (e.g. under negotiation, waiting for counterparty signature)" style="min-width:260px;flex:1;font-size:12px;padding:4px 6px;"></textarea>' +
+          '<button type="button" class="secondary l2-update-add-btn" style="padding:4px 10px;font-size:12px;">Add update</button>' +
+        '</div>';
+      }
+      html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
+        '<details class="l2-delay-box"'+(needUpdate && canAct ? ' open' : '')+'><summary class="box-toggle"><strong>⏳ Level 2 approval pending'+escapeHtml(waitText)+'</strong>' +
+        (entries.length ? ' <span style="color:var(--text-secondary);">· ' + entries.length + ' update' + (entries.length === 1 ? '' : 's') + '</span>' : '') +
+        (needUpdate && canAct ? ' <strong style="color:#8a2d1f;">— update required</strong>' : '') +
+        ' <span class="box-toggle-hint">(click to view)</span></summary>' +
+        (needUpdate && canAct ? '<div style="margin-top:4px;"><strong style="color:#8a2d1f;">An update is required before this deal can be approved.</strong> This deal has waited more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval.</div>' : '') +
+        listHtml + controls +
+        '</details></td></tr>';
+    } else if(status === STATUS_PENDING_2 && (l2Delay || isL2Overdue(v, status))){
       const waitDays = l2WaitingDays(v);
       const waitText = isNaN(waitDays) ? '' : (' — waiting ' + waitDays + ' day' + (waitDays === 1 ? '' : 's') + ' since Level 1 approval');
       const currentLine = l2Delay
@@ -11231,6 +11326,20 @@ document.addEventListener('change', (e)=>{
   }
 });
 document.addEventListener('click', (e)=>{
+  const l2AddBtn = e.target.closest('.l2-update-add-btn');
+  if(l2AddBtn){
+    const wrap = l2AddBtn.closest('.l2-update-controls');
+    const dealId = wrap.getAttribute('data-dealid');
+    const tableName = wrap.getAttribute('data-logtable');
+    const ta = wrap.querySelector('.l2-update-text');
+    if(!ta.value.trim()){ alert('Please write the update first.'); ta.focus(); return; }
+    l2AddBtn.disabled = true;
+    const oldLabel = l2AddBtn.textContent;
+    l2AddBtn.textContent = 'Saving…';
+    saveL2StatusUpdate(dealId, tableName, ta.value)
+      .catch(err=>{ console.error('Save L2 update failed', err); alert('Could not save update: ' + err.message); l2AddBtn.disabled = false; l2AddBtn.textContent = oldLabel; });
+    return;
+  }
   const l2SaveBtn = e.target.closest('.l2-delay-save-btn');
   if(l2SaveBtn){
     const wrap = l2SaveBtn.closest('.l2-delay-controls');
@@ -11267,8 +11376,9 @@ document.addEventListener('click', (e)=>{
     if(dealStatus === STATUS_PENDING_2){
       const firstRow = logRowsCache.find(r => String(r.values[0][MC.dealId] || '').trim() === dealId && (r._sourceTable||STANDARD_LOG_TABLE_NAME) === dealLogTableName());
       if(firstRow && isL2Overdue(firstRow.values[0], STATUS_PENDING_2) && !l2DelayInfo(firstRow.values[0])){
-        alert('This deal has been waiting more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval. Please select and save a reason in the "Level 2 approval pending" box below this deal before approving.');
-        const sel = document.querySelector('.l2-delay-controls[data-dealid="'+dealId.replace(/"/g,'\\"')+'"] .l2-delay-select');
+        const isRec = dealLogTableName() !== CC_LOG_TABLE_NAME;
+        alert('This deal has been waiting more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval. Please ' + (isRec ? 'add a status update' : 'select and save a reason') + ' in the "Level 2 approval pending" box below this deal before approving.');
+        const sel = document.querySelector((isRec ? '.l2-update-controls[data-dealid="' : '.l2-delay-controls[data-dealid="')+dealId.replace(/"/g,'\\"')+'"] '+(isRec ? '.l2-update-text' : '.l2-delay-select'));
         if(sel){
           const box = sel.closest('details');
           if(box) box.open = true;
