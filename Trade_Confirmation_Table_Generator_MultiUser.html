@@ -1337,6 +1337,9 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
   #adocs-body{display:flex;flex-direction:column;gap:18px;}
   #adocs-body.busy{pointer-events:none;opacity:.6;}
   .adocs-setup{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));}
+  .adocs-details{margin-top:14px;padding-top:12px;border-top:1px dashed rgba(128,128,128,.45);}
+  .adocs-details .grid{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));}
+  .adocs-from{display:block;font-size:11px;opacity:.8;margin-top:2px;}
   .asx .card-note{font-size:12px;color:var(--text-secondary);}
   .asx .empty-note{font-size:12px;color:var(--text-secondary);}
   .asx button.small-btn, .asx .rops-sample-btn{padding:4px 10px;font-size:12px;}
@@ -22910,7 +22913,7 @@ async function graphFetchAll(path){
   /* ---------- SharePoint ---------- */
   async function listChildren(driveId, path){
     const out = [];
-    let next = '/drives/' + driveId + '/root:/' + ropsEncodePath(path) + ':/children?$select=id,name,webUrl,file,folder,lastModifiedDateTime&$top=999';
+    let next = '/drives/' + driveId + '/root:/' + ropsEncodePath(path) + ':/children?$select=id,name,webUrl,file,folder,size,lastModifiedDateTime&$top=999';
     try{
       while(next){
         const data = await graphFetch(next);
@@ -23183,7 +23186,7 @@ async function graphFetchAll(path){
       const c = manifest.devices[uidOf(g, i)];
       if(!(c && codeValid(c))){ files[uidOf(g, i)] = []; return; }
       const cur = hasCompany(c) ? (await listChildren(driveId, devicePath(st, c))).filter(x => x.file) : [];
-      const old = (await listChildren(driveId, legacyDevicePath(st, folder, c))).filter(x => x.file);
+      const old = (await treeOf(driveId, legacyDevicePath(st, folder, c))).files;
       const seen = new Set(cur.map(x => x.id));
       files[uidOf(g, i)] = cur.concat(old.filter(x => !seen.has(x.id)));
     }));
@@ -23517,7 +23520,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const action = editable && have.length < max
         ? '<button type="button" class="secondary small-btn" data-pick="' + d + '">' + (ropsIsSf02Category(category) ? 'Upload filled PDF' : 'Add file') + '</button><input class="rops-hidden-file" type="file" data-input="' + d + '"' + accept + (max === 1 ? '' : ' multiple') + '>' : '';
       return '<div class="rops-required-row"><div><div class="rops-doc-name">' + esc(category) + extra + '</div>' + rows + '</div><div>' + status + '</div><div class="rops-doc-actions">' + action + '</div></div>';
-    }).join('') + '</div></div>';
+    }).join('') + '</div>' + detailsHtml(g, i, editable) + '</div>';
     return html;
   }
   /* Results of the daily check. Advisory only. All text comes from a file, so escape it. */
@@ -23651,10 +23654,222 @@ function appxOpenEditor(g, assetId, onUse, opts){
     await change('Saving device setup…', async () => { await writeManifest(); });
   }
   const sf2Item = (c, category, uid, file, owner) => ({ short:c.short, num:c.num, company:c.company, registry:c.registry, country:c.country, type:c.type, category, file, sf02Owner:owner, assetId:S.assetId, rowUid:uid });
+
+  /* ---- Device details read from the uploaded documents ----
+     The details are optional when BD creates the agreement. After documents are uploaded the form reads
+     the text of the PDFs (digital PDFs only; scans and photos have no text) and fills the EMPTY boxes below.
+     Nothing is saved until BD checks the values and presses Save. The daily check then compares them again. */
+  const DETAIL_FIELDS = [['deviceOwnerName','Device owner name','text'],['schemeType','Scheme type','select'],['capacityMwac','Capacity (MWac)','text'],['coordinate','Coordinate (latitude, longitude)','text'],['assetAddressLine','Asset address line','text'],['assetCityState','Asset city / state','text'],['recIssuanceStart','REC issuance start date','date'],['recIssuanceEnd','REC issuance end date','date'],['cod','COD','date']];
+  const DETAIL_SCHEMES = ['FIT','NEM','SELCO','LSS','ECIS','SCT','NA','Other'];
+  const READ_ORDER = ['NEM Cert','FiAH Cert','ST License','SLD','SP Approval','CoC','CoPV','Approval Letter','Owner Declaration Form','PPA'];
+  const MON = { jan:1, feb:2, mar:3, apr:4, may:5, jun:6, jul:7, aug:8, sep:9, oct:10, nov:11, dec:12 };
+  const ymd = (y, m, d) => (y >= 1990 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) ? y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') : '';
+  function parseAnyDate(t){
+    t = String(t || '').trim(); let m;
+    if((m = t.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) return ymd(+m[1], +m[2], +m[3]);
+    if((m = t.match(/^(\d{1,2})(?:st|nd|rd|th)?[\s\-\/.]+([A-Za-z]{3,9})[\s\-\/.,]+(\d{4})/))){ const mo = MON[m[2].slice(0, 3).toLowerCase()]; return mo ? ymd(+m[3], mo, +m[1]) : ''; }
+    if((m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/))) return ymd(+m[3], +m[2], +m[1]);
+    return '';
+  }
+  const DATE_RE = /\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}|\d{1,2}(?:st|nd|rd|th)?[\s\-\/.]+[A-Za-z]{3,9}[\s\-\/.,]+\d{4}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4}/g;
+  const datesIn = t => (String(t).match(DATE_RE) || []).map(parseAnyDate).filter(Boolean);
+  function findCapacity(text){
+    const re = /(\d[\d,]*(?:\.\d+)?)\s*(MWac|MWp|MWdc|MW|kWac|kWp|kWdc|kW)\b/gi; let best = null, m;
+    while((m = re.exec(text))){
+      const n = Number(m[1].replace(/,/g, '')); if(!isFinite(n) || n <= 0) continue;
+      const u = m[2].toLowerCase(), mw = u.indexOf('kw') === 0 ? n / 1000 : n, ac = /ac$/.test(u) || u === 'mw' || u === 'kw';
+      const ctx = text.slice(Math.max(0, m.index - 70), m.index).toLowerCase();
+      const score = (ac ? 2 : 0) + (/capacity|installed|rated|export/.test(ctx) ? 1 : 0);
+      if(!best || score > best.score) best = { v: String(Number(mw.toFixed(6))), score, note: ac ? '' : 'DC figure (' + m[2] + '), check if AC differs' };
+    }
+    return best;
+  }
+  function findCoord(text){
+    const m = text.match(/(-?\d{1,2}\.\d{4,})\s*°?\s*[NnSs]?\s*[,;]\s*(-?\d{2,3}\.\d{4,})\s*°?\s*[EeWw]?/) || text.match(/(?:coordinates?|latitude|gps|lat)[^\d\-]{0,30}(-?\d{1,2}\.\d{4,})[^\d\-]{1,20}(-?\d{2,3}\.\d{4,})/i);
+    if(!m) return null; const la = Number(m[1]), lo = Number(m[2]);
+    return (Math.abs(la) <= 90 && Math.abs(lo) <= 180) ? { v: limitCoordDecimals(m[1] + ', ' + m[2]) } : null;
+  }
+  const STATES = ['Kuala Lumpur','Negeri Sembilan','Pulau Pinang','Penang','Johor','Kedah','Kelantan','Melaka','Malacca','Pahang','Perak','Perlis','Sabah','Sarawak','Selangor','Terengganu','Putrajaya','Labuan','Singapore'];
+  function findOwner(text){
+    const m = text.match(/(?:name of (?:the )?(?:licensee|consumer|owner|company|applicant|generator|customer|registrant)|licensee name|licensee|consumer name|account holder|registered owner|company name|applicant name)\s*[:：]\s*([^\n]{3,90})/i);
+    if(!m) return null; const v = m[1].replace(/\s{2,}.*$/, '').replace(/\b(address|registration|reg\.? no).*$/i, '').trim();
+    return /[A-Za-z]{3}/.test(v) && v.length >= 4 ? { v: v.slice(0, 90) } : null;
+  }
+  function findAddress(text){
+    const lines = text.split('\n'); let addr = null, city = null;
+    for(let k = 0; k < lines.length && !addr; k++){
+      const m = lines[k].match(/(?:site address|address of (?:the )?(?:premises|site|installation|generation facility)|installation address|premises address|location of (?:the )?(?:installation|site)|premises|address)\s*[:：]\s*(.{6,160})/i);
+      if(!m) continue;
+      let a = m[1].trim(); const nx = (lines[k + 1] || '').trim();
+      if(nx && nx.length < 90 && !/[:：]/.test(nx) && !/^\d{1,2}\.\s/.test(nx) && !/\d{5,6}/.test(a)) a += ', ' + nx;
+      addr = a.replace(/\s+/g, ' ').slice(0, 200);
+    }
+    if(!addr) return null;
+    const st = STATES.find(x => new RegExp('\\b' + x + '\\b', 'i').test(addr));
+    const pc = addr.match(/\b\d{5,6}\s+([A-Za-z][A-Za-z ]{2,30})/);
+    if(pc || st) city = (pc ? pc[1].trim().replace(/\s+(Johor|Kedah|Selangor|Perak|Sabah|Sarawak|Malaysia|Singapore)$/i, '') : '') ;
+    const cityState = [city && !(st && city.toLowerCase() === st.toLowerCase()) ? city : '', st || ''].filter(Boolean).join(', ');
+    return { addr: { v: addr }, city: cityState ? { v: cityState } : null };
+  }
+  function findCod(text){
+    const re = /(commercial operation date|commercial operation|\bCOD\b|date of commissioning|commissioning date|commissioned on|commissioned|energi[sz]ed on|energi[sz]ation date|date of operation)/gi; let m;
+    while((m = re.exec(text))){ const d = datesIn(text.slice(m.index, m.index + 110))[0]; if(d) return { v: d }; }
+    return null;
+  }
+  function findPeriod(text){
+    const re = /(contract period|production period|delivery period|issuance period|period of issuance|term of the agreement|commencement date|effective date|term)/gi; let m;
+    while((m = re.exec(text))){
+      const seg = text.slice(m.index, m.index + 220), ds = datesIn(seg);
+      if(ds.length >= 2 && ds[1] > ds[0]) return { start: { v: ds[0] }, end: { v: ds[1] } };
+    }
+    return null;
+  }
+  function findScheme(text, cat, country){
+    if(cat === 'NEM Cert') return { v: 'NEM' };
+    if(cat === 'FiAH Cert') return { v: 'FIT' };
+    const tests = country === 'SG' ? [['ECIS', /\bECIS\b|embedded generation/i]] : [['NEM', /\bNEM\b|net energy metering/i], ['SELCO', /\bSELCO\b|self[- ]consumption/i], ['FIT', /\bFiT\b|feed[- ]in tariff/i], ['LSS', /\bLSS\b|large[- ]scale solar/i]];
+    let best = null; tests.forEach(([v, re]) => { const n = (text.match(new RegExp(re.source, 'gi')) || []).length; if(n && (!best || n > best.n)) best = { v, n }; });
+    return best ? { v: best.v } : null;
+  }
+  const pdfLoads = {};
+  function loadScriptOnce(url){
+    return pdfLoads[url] || (pdfLoads[url] = new Promise((res, rej) => { const el = document.createElement('script'); el.src = url; el.onload = res; el.onerror = () => { delete pdfLoads[url]; rej(new Error('Could not load the PDF reader. Check the internet connection.')); }; document.head.appendChild(el); }));
+  }
+  async function pdfLib(){
+    if(!window.pdfjsLib) await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+    if(!window.__adocsPdfWorker){
+      const code = await (await fetch('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js')).text();
+      window.__adocsPdfWorker = URL.createObjectURL(new Blob([code], { type:'text/javascript' }));
+    }
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = window.__adocsPdfWorker;
+    return window.pdfjsLib;
+  }
+  async function pdfText(st, item, maxPages){
+    const token = await getAccessToken(GRAPH_SCOPES);
+    const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + st.driveId + '/items/' + item.id + '/content', { headers:{ Authorization:'Bearer ' + token } });
+    if(!res.ok) throw new Error('Graph ' + res.status);
+    const lib = await pdfLib(), doc = await lib.getDocument({ data: new Uint8Array(await res.arrayBuffer()) }).promise;
+    let out = '';
+    for(let n = 1; n <= Math.min(doc.numPages, maxPages); n++){
+      const tc = await (await doc.getPage(n)).getTextContent(); let y = null, line = '';
+      tc.items.forEach(it => { const yy = Math.round((it.transform && it.transform[5]) || 0); if(y !== null && Math.abs(yy - y) > 3){ out += line.trim() + '\n'; line = ''; } y = yy; line += it.str + ' '; });
+      out += line.trim() + '\n';
+    }
+    try{ doc.destroy(); }catch(e){}
+    return out;
+  }
+  let reading = false;
+  async function readDocs(i, quiet){
+    if(!S || reading) return;
+    const state = S, g = state.group, uid = uidOf(g, i), c = setupOf(g, i), files = state.files[uid] || [];
+    const jobs = [];
+    READ_ORDER.forEach(cat => filesFor(files, cat).filter(f => /\.pdf$/i.test(f.name) && (f.size || 0) <= 25e6).slice(0, 2).forEach(f => jobs.push({ f, cat })));
+    if(!jobs.length){ if(!quiet) ropsShowStatus('adocs-status', 'Upload a PDF such as the ST License, NEM Cert, SLD or PPA first; there is nothing to read yet.', false); return; }
+    reading = true; $('adocs-body').classList.add('busy');
+    const found = {}, put = (k, cand, cat, bonus) => { if(!cand || !cand.v) return; const sc = (cand.score || 0) + (bonus || 0); if(!found[k] || sc > found[k].sc) found[k] = { v: cand.v, src: cat, note: cand.note || '', sc }; };
+    let readN = 0; const blank = [];
+    try{
+      for(let n = 0; n < jobs.length; n++){
+        const j = jobs[n];
+        ropsShowStatus('adocs-status', 'Reading ' + (n + 1) + ' of ' + jobs.length + ' (' + j.f.name + ')…', true);
+        let text = '';
+        try{ text = await pdfText(state.store, j.f, 6); }catch(err){ console.warn('Could not read ' + j.f.name, err); }
+        if(text.replace(/\s+/g, '').length < 40){ blank.push(j.f.name); continue; }
+        readN++;
+        const rank = READ_ORDER.indexOf(j.cat), bonus = -rank * 0.01;
+        put('deviceOwnerName', findOwner(text), j.cat, bonus);
+        put('schemeType', findScheme(text, j.cat, c.country), j.cat, bonus);
+        put('capacityMwac', findCapacity(text), j.cat, bonus);
+        put('coordinate', findCoord(text), j.cat, bonus);
+        const ad = findAddress(text); if(ad){ put('assetAddressLine', ad.addr, j.cat, bonus); put('assetCityState', ad.city, j.cat, bonus); }
+        put('cod', findCod(text), j.cat, bonus);
+        if(j.cat === 'PPA'){ const pr = findPeriod(text); if(pr){ put('recIssuanceStart', pr.start, j.cat, bonus); put('recIssuanceEnd', pr.end, j.cat, bonus); } }
+      }
+    }finally{ reading = false; $('adocs-body').classList.remove('busy'); }
+    if(S !== state) return;
+    state.sugg = state.sugg || {}; state.sugg[uid] = {};
+    let filled = 0;
+    DETAIL_FIELDS.forEach(([k, , kind]) => {
+      if(!found[k]) return;
+      const raw = val(g, i, k), cur = kind === 'date' ? toDateInputValue(raw) : raw;
+      if(cur || raw) return;
+      state.sugg[uid][k] = { v: found[k].v, src: found[k].src, note: found[k].note }; filled++;
+    });
+    render();
+    ropsShowStatus('adocs-status', (readN ? 'Read ' + readN + ' document(s) and filled ' + filled + ' empty detail(s). Check them in "Device details", then press Save.' : 'No readable text found.') + (blank.length ? ' ' + blank.length + ' file(s) are scans or images with no text, so they could not be read: ' + blank.join(', ') + '.' : ''), readN > 0 && !(blank.length && !filled));
+  }
+  function detailsHtml(g, i, editable){
+    const c = setupOf(g, i); if(!codeValid(c) || !checklist(c).length) return '';
+    const uid = uidOf(g, i), sg = (S.sugg && S.sugg[uid]) || {}, dr = (S.draft && S.draft[uid]) || {};
+    let auto = 0;
+    const cells = DETAIL_FIELDS.map(([k, label, kind]) => {
+      const raw = val(g, i, k), isDate = kind === 'date', cur = isDate ? toDateInputValue(raw) : raw;
+      if(isDate && raw && !cur) return '';
+      const s = !cur && sg[k] ? sg[k] : null, has = Object.prototype.hasOwnProperty.call(dr, k);
+      const v = has ? dr[k] : (cur || (s ? s.v : ''));
+      if(s && !has) auto++;
+      const dis = editable ? '' : ' disabled';
+      let inp;
+      if(kind === 'select') inp = '<select data-dk="' + k + '"' + dis + '>' + [''].concat(DETAIL_SCHEMES.indexOf(v) < 0 && v ? [v] : [], DETAIL_SCHEMES).map(o => opt(o, o || 'Select…', v)).join('') + '</select>';
+      else inp = '<input type="' + (isDate ? 'date' : 'text') + '" data-dk="' + k + '" value="' + esc(v) + '"' + (k === 'coordinate' ? ' placeholder="e.g. 1.352083, 103.819836"' : '') + dis + '>';
+      return '<div><label>' + label + '</label>' + inp + (s && !has ? '<span class="adocs-from">Read from ' + esc(s.src) + (s.note ? ' · ' + esc(s.note) : '') + '</span>' : '') + '</div>';
+    }).join('');
+    return '<div class="adocs-details"><p class="card-title" style="margin:0 0 4px;font-size:14px;">Device details (optional)</p>' +
+      '<p class="rops-note" style="margin:0 0 8px;">Empty boxes are filled from the uploaded PDFs when the text can be read. Check every value against the documents' + (editable ? ', then press Save. Nothing is saved until you do.' : '.') + (auto ? ' <b>' + auto + ' value(s) were read from the documents and are not saved yet.</b>' : '') + '</p>' +
+      '<div class="grid">' + cells + '</div>' +
+      (editable ? '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;"><button type="button" class="secondary small-btn" data-read="1">Read from documents</button><button type="button" class="small-btn" data-savedetails="1">Save details</button></div>' : '') + '</div>';
+  }
+  async function saveDetails(card){
+    const i = Number(card.dataset.i), uid = card.dataset.uid, vals = {};
+    card.querySelectorAll('[data-dk]').forEach(el => { vals[el.dataset.dk] = String(el.value || '').trim(); });
+    if(vals.capacityMwac && !/^\d+(\.\d+)?$/.test(vals.capacityMwac)){ ropsShowStatus('adocs-status', 'Capacity must be a number in MW, for example 0.45.', false); return; }
+    if(vals.coordinate && !/^-?\d{1,2}(\.\d+)?\s*,\s*-?\d{1,3}(\.\d+)?$/.test(vals.coordinate)){ ropsShowStatus('adocs-status', 'Coordinate must look like 1.352083, 103.819836 (latitude, longitude).', false); return; }
+    if(vals.recIssuanceStart && vals.recIssuanceEnd && vals.recIssuanceEnd < vals.recIssuanceStart){ ropsShowStatus('adocs-status', 'The REC issuance end date is before the start date.', false); return; }
+    await change('Saving device details…', async () => {
+      const g = S.group, mc = g.mc, values = cloneRowValues(g.rows[i].values[0]), names = [];
+      DETAIL_FIELDS.forEach(([k, label, kind]) => {
+        if(!Object.prototype.hasOwnProperty.call(vals, k) || mc[k] === undefined) return;
+        const raw = val(g, i, k), cur = kind === 'date' ? toDateInputValue(raw) : raw;
+        if(kind === 'date' && raw && !cur) return;
+        let nv = vals[k]; if(k === 'coordinate') nv = limitCoordDecimals(nv);
+        if(nv === cur) return;
+        values[mc[k]] = nv; names.push(label);
+      });
+      if(!names.length) return 'Nothing to change.';
+      const entry = 'Device ' + (i + 1) + ' details updated by BD after the document upload on ' + auditTimestampLabel() + ' by ' + currentAccount.username + ': ' + names.join(', ');
+      const v0 = i === 0 ? values : cloneRowValues(g.rows[0].values[0]);
+      const prior = String(v0[mc.description] || '').trim();
+      let history = prior ? prior + '\n\n---\n\n' + entry : entry;
+      if(history.length > EDIT_HISTORY_MAX_CHARS) history = trimEditHistoryToFit(history, EDIT_HISTORY_MAX_CHARS);
+      v0[mc.description] = history;
+      const newPrint = ['deviceOwnerName','coordinate','assetAddressLine'].map(k => String(values[mc[k]] == null ? '' : values[mc[k]]).trim().toLowerCase()).join('|');
+      const oldPrint = fingerprint(g, i), saved = S.manifest.devices[uid];
+      await updateTableRow(g.tableName, g.rows[i].index, values);
+      if(i !== 0) await updateTableRow(g.tableName, g.rows[0].index, v0);
+      await loadAllAssetLogTables();
+      S.group = await findAssetRowGroupLive(S.assetId);
+      if(saved && saved.print === oldPrint) saved.print = newPrint;
+      await writeManifest();
+      if(S.draft) delete S.draft[uid];
+      if(S.sugg) delete S.sugg[uid];
+      return 'Saved ' + names.length + ' detail(s): ' + names.join(', ') + '. They are part of what Level 2 and Level 3 see.';
+    });
+  }
+  $('adocs-body').addEventListener('input', e => {
+    const el = e.target; if(!S || !el.dataset || !el.dataset.dk) return;
+    const card = el.closest('.adocs-device'); if(!card) return;
+    S.draft = S.draft || {}; (S.draft[card.dataset.uid] = S.draft[card.dataset.uid] || {})[el.dataset.dk] = el.value;
+  });
+  $('adocs-body').addEventListener('change', e => {
+    const el = e.target; if(!S || !el.dataset || !el.dataset.dk) return;
+    const card = el.closest('.adocs-device'); if(!card) return;
+    S.draft = S.draft || {}; (S.draft[card.dataset.uid] = S.draft[card.dataset.uid] || {})[el.dataset.dk] = el.value;
+  });
+
   async function addFiles(card, category, fileList){
     const i = Number(card.dataset.i), uid = card.dataset.uid;
     const c = setupOf(S.group, i);
-    const picked = Array.from(fileList);
+    const picked = Array.from(fileList), state0 = S;
     await change('Uploading…', async () => {
       const existing = S.files[uid] || [];
       if(!hasCompany(c)) throw new Error('Enter the company name for this device first. It becomes the master folder name.');
@@ -23681,6 +23896,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       catch(err){ console.warn('SF-02 review item not created', err); return 'Uploaded, but the SF-02 review request could not be saved: ' + err.message; }
       return 'Uploaded ' + items.length + ' file(s).';
     });
+    if(S === state0 && READ_ORDER.indexOf(category) >= 0 && picked.some(f => /\.pdf$/i.test(f.name)) && DETAIL_FIELDS.some(([k, , kind]) => { const raw = val(S.group, i, k); return !raw; })) readDocs(i, true).catch(err => console.warn('Could not read the documents', err));
   }
   async function removeFile(card, itemId){
     const item = (S.files[card.dataset.uid] || []).find(f => f.id === itemId);
@@ -23735,11 +23951,51 @@ function appxOpenEditor(g, assetId, onUse, opts){
   }
 
   /* One-off: move device folders from <BD>/<Asset ID>/SRE_AAA123 to <BD>/<Company name>/SRE_AAA_123 (Super Admin). */
+  /* Every file under a folder, including files left in sub-folders (older uploads sometimes sit one or two levels deeper). */
+  async function treeOf(driveId, path, depth){
+    depth = depth || 0;
+    const kids = await listChildren(driveId, path), files = [], dirs = [];
+    for(const k of kids){
+      if(k.file) files.push(k);
+      else if(k.folder && depth < 3){
+        const sub = await treeOf(driveId, path + '/' + k.name, depth + 1);
+        dirs.push({ id: k.id, path: path + '/' + k.name }); dirs.push(...sub.dirs); files.push(...sub.files);
+      }
+    }
+    return { files, dirs };
+  }
+  /* Work out the SRE_AAA_123_<Document> name of every file of one device. files: [{ id, name, isNew }] (isNew = already in the company folder). */
+  function renamePlan(c, files){
+    const prefix = 'SRE_' + c.short + '_' + c.num + '_';
+    const cats = checklist(c).map(ropsCategoryStorageName).filter((v, i, arr) => arr.indexOf(v) === i).sort((x, y) => y.length - x.length);
+    const strip = n => String(n).replace(/^SRE_[A-Za-z]{3}_?\d{3}_/i, '');
+    const catOf = n => cats.find(cat => ropsFileMatchesCategory(strip(n), cat)) || '';
+    const extOf = n => { const d = String(n).lastIndexOf('.'); return d > 0 ? ropsNormalizeExt(String(n).slice(d + 1)).toLowerCase() : ''; };
+    const numOf = n => { const m = String(n).match(/\((\d+)\)\s*\.[^.]*$/); return m ? Number(m[1]) : 0; };
+    const out = new Map(), used = new Set(), todo = {};
+    files.forEach(f => {
+      const cat = f.name.charAt(0) === '_' ? '' : catOf(f.name), ext = extOf(f.name);
+      if(!cat || !ext){ out.set(f.id, { to: f.name, cat: '' }); return; }
+      if(f.isNew && new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + cat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '( \\d+)?\\.' + ext.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i').test(f.name)){
+        out.set(f.id, { to: f.name, cat }); used.add(f.name.toLowerCase()); return;
+      }
+      (todo[cat] = todo[cat] || []).push(f);
+    });
+    Object.keys(todo).forEach(cat => {
+      todo[cat].sort((x, y) => (numOf(x.name) - numOf(y.name)) || x.name.localeCompare(y.name, undefined, { numeric: true }));
+      todo[cat].forEach(f => {
+        const ext = extOf(f.name); let n = 1, nm;
+        do{ nm = prefix + ropsDocNamePart(cat) + (n > 1 ? ' ' + n : '') + '.' + ext; n++; }while(used.has(nm.toLowerCase()));
+        used.add(nm.toLowerCase()); out.set(f.id, { to: nm, cat });
+      });
+    });
+    return out;
+  }
   async function moveOlderFiles(){
     if(busy || currentUserRole !== 'superadmin') return;
     busy = true; $('adocs-body').classList.add('busy');
-    const plan = [], failed = [];
-    let moved = 0, files = 0;
+    const plan = [], failed = [], noCompany = [];
+    let moved = 0, renamed = 0, odd = [];
     try{
       await ensureFreshAssetWorkbookSession();
       const groups = buildAllAssetGroups().filter(g => !isPendingAssetId(g.assetId));
@@ -23753,40 +24009,45 @@ function appxOpenEditor(g, assetId, onUse, opts){
           for(let i = 0; i < g.rows.length; i++){
             if(!manifest.devices[uidOf(g, i)]) continue;
             const c = setupFrom(manifest, g, i);
-            if(!codeValid(c) || !hasCompany(c)) continue;
-            const kids = await listChildren(st.driveId, legacyDevicePath(st, folder, c));
-            const nf = kids.filter(k => k.file).length;
-            if(nf) plan.push({ assetId: g.assetId, st, folder, c, nf });
+            if(!codeValid(c)) continue;
+            if(!hasCompany(c)){ noCompany.push(g.assetId + ' SRE_' + c.short + c.num); continue; }
+            const legacy = await treeOf(st.driveId, legacyDevicePath(st, folder, c));
+            const cur = (await listChildren(st.driveId, devicePath(st, c))).filter(k => k.file);
+            const all = legacy.files.map(k => ({ id: k.id, name: k.name, isNew: false })).concat(cur.map(k => ({ id: k.id, name: k.name, isNew: true })));
+            const names = renamePlan(c, all);
+            const acts = all.map(f => ({ f, to: names.get(f.id).to, cat: names.get(f.id).cat })).filter(a => !a.f.isNew || a.to !== a.f.name);
+            const hasLegacyDir = !!(legacy.files.length || legacy.dirs.length || (await getItemByPath(st, legacyDevicePath(st, folder, c))));
+            if(acts.length || hasLegacyDir) plan.push({ assetId: g.assetId, st, folder, c, acts, legacyDirs: legacy.dirs, moves: acts.filter(a => !a.f.isNew).length, renames: acts.filter(a => a.to !== a.f.name).length, odd: all.filter(f => !names.get(f.id).cat && f.name.charAt(0) !== '_').map(f => f.name) });
           }
         }catch(err){ failed.push(g.assetId + ' (' + err.message + ')'); }
       }
-      if(!plan.length){ ropsShowStatus('adocs-status', 'Nothing to move: no device folder is in the old layout.' + (failed.length ? ' Could not read: ' + failed.join('; ') : ''), !failed.length); return; }
-      const total = plan.reduce((a, x) => a + x.nf, 0);
-      if(!confirm('Move ' + plan.length + ' device folder(s) (' + total + ' files) to <BD folder> / <Company name> / SRE_AAA_123?\n\nNothing is deleted.' + (failed.length ? '\n\n' + failed.length + ' agreement(s) could not be read and are skipped.' : ''))){ ropsShowStatus('adocs-status', 'Cancelled. Nothing was moved.', true); return; }
+      if(!plan.length){ ropsShowStatus('adocs-status', 'Nothing to do: every device folder is in the new layout and named SRE_AAA_123_<Document>.' + (noCompany.length ? ' No company name yet: ' + noCompany.join(', ') + '.' : '') + (failed.length ? ' Could not read: ' + failed.join('; ') : ''), !failed.length); return; }
+      const mv = plan.reduce((a, x) => a + x.moves, 0), rn = plan.reduce((a, x) => a + x.renames, 0);
+      odd = plan.reduce((a, x) => a.concat(x.odd.map(n => x.assetId + ' SRE_' + x.c.short + '_' + x.c.num + ': ' + n)), []);
+      if(!confirm('Update ' + plan.length + ' device folder(s)?\n\n• Move ' + mv + ' file(s) to <BD folder> / <Company name> / SRE_AAA_123 (including files left in sub-folders)\n• Rename ' + rn + ' file(s) to SRE_AAA_123_<Document>\n• Remove old folders once they are empty\n\nNothing is deleted except empty folders.' + (odd.length ? '\n\n' + odd.length + ' file(s) do not match any document on the checklist; they are moved but keep their names.' : '') + (failed.length ? '\n\n' + failed.length + ' agreement(s) could not be read and are skipped.' : ''))){ ropsShowStatus('adocs-status', 'Cancelled. Nothing changed.', true); return; }
       for(let n = 0; n < plan.length; n++){
         const x = plan[n], st = x.st, c = x.c, driveId = st.driveId;
-        ropsShowStatus('adocs-status', 'Moving ' + (n + 1) + ' of ' + plan.length + ' (' + x.assetId + ' · SRE_' + c.short + c.num + ')…', true);
+        ropsShowStatus('adocs-status', 'Updating ' + (n + 1) + ' of ' + plan.length + ' (' + x.assetId + ' · SRE_' + c.short + '_' + c.num + ')…', true);
         try{
-          const legacy = await getItemByPath(st, legacyDevicePath(st, x.folder, c));
-          if(!legacy) continue;
-          const master = await ensureFolderPath(st, ropsSafeFolderPart(c.company));
-          const target = await getItemByPath(st, devicePath(st, c));
-          if(!target){
-            await graphFetch('/drives/' + driveId + '/items/' + legacy.id, { method:'PATCH', body: JSON.stringify({ parentReference:{ id: master.id }, name: 'SRE_' + c.short + '_' + c.num }) });
-          }else{
-            const kids = await listChildren(driveId, legacyDevicePath(st, x.folder, c));
-            for(const k of kids){
-              await graphFetch('/drives/' + driveId + '/items/' + k.id, { method:'PATCH', body: JSON.stringify({ parentReference:{ id: target.id }, '@microsoft.graph.conflictBehavior':'rename' }) });
-            }
-            if(!(await listChildren(driveId, legacyDevicePath(st, x.folder, c))).length) await graphFetch('/drives/' + driveId + '/items/' + legacy.id, { method:'DELETE' });
+          const target = await ensureFolderPath(st, deviceRel(c));
+          for(const a of x.acts){
+            const body = { name: a.to, '@microsoft.graph.conflictBehavior': a.f.isNew ? 'fail' : 'rename' };
+            if(!a.f.isNew) body.parentReference = { id: target.id };
+            await graphFetch('/drives/' + driveId + '/items/' + a.f.id, { method:'PATCH', body: JSON.stringify(body) });
+            if(!a.f.isNew) moved++;
+            if(a.to !== a.f.name) renamed++;
           }
-          moved++; files += x.nf;
-        }catch(err){ console.error(err); failed.push(x.assetId + ' SRE_' + c.short + c.num + ' (' + err.message + ')'); }
+          for(const d of x.legacyDirs.slice().reverse()){
+            if(!(await listChildren(driveId, d.path)).length) await graphFetch('/drives/' + driveId + '/items/' + d.id, { method:'DELETE' });
+          }
+          const lp = legacyDevicePath(st, x.folder, c), legacy = await getItemByPath(st, lp);
+          if(legacy && !(await listChildren(driveId, lp)).length) await graphFetch('/drives/' + driveId + '/items/' + legacy.id, { method:'DELETE' });
+        }catch(err){ console.error(err); failed.push(x.assetId + ' SRE_' + c.short + '_' + c.num + ' (' + err.message + ')'); }
       }
     }finally{
       busy = false; $('adocs-body').classList.remove('busy');
     }
-    ropsShowStatus('adocs-status', 'Moved ' + moved + ' device folder(s), ' + files + ' files.' + (failed.length ? ' Not done (' + failed.length + '): ' + failed.join('; ') : ''), !failed.length);
+    ropsShowStatus('adocs-status', 'Moved ' + moved + ' file(s), renamed ' + renamed + ' to SRE_AAA_123_<Document>.' + (odd.length ? ' Not on the checklist (names kept): ' + odd.join('; ') + '.' : '') + (noCompany.length ? ' No company name yet: ' + noCompany.join(', ') + '.' : '') + (failed.length ? ' Not done (' + failed.length + '): ' + failed.join('; ') : ''), !failed.length);
     S = null; render();
   }
 
@@ -24320,6 +24581,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const i = Number(card.dataset.i), c = setupOf(S.group, i), docs = checklist(c);
     if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
     else if(b.dataset.link) linkOpen(card);
+    else if(b.dataset.read) readDocs(i);
+    else if(b.dataset.savedetails) saveDetails(card);
     else if(b.dataset.confirm) change('Saving…', async () => { c.stale = false; storeSetup(S.group, i, c); await writeManifest(); });
     else if(b.dataset.remove) removeFile(card, b.dataset.remove);
     else if(b.dataset.form !== undefined) ropsDownloadEmbeddedForm(docs[Number(b.dataset.form)]);
