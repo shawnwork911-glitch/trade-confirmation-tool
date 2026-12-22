@@ -2788,6 +2788,11 @@ function assetL3FieldsFor(type){
   return type === 'Self Manage' ? ASSET_L3_FIELDS.filter(f => ASSET_SM_L3_SKIP.indexOf(f.key) < 0) : ASSET_L3_FIELDS;
 }
 const STATUS_APPROVED = "Approved";
+// Asset only: Level 3 approval now ends at "Submitted" (sent to Ops); Ops then ticks "Registered".
+// "Approved" is kept so older Asset agreements keep working.
+const STATUS_SUBMITTED = "Submitted";
+const STATUS_REGISTERED = "Registered";
+function isAssetPostL3(st){ return st === STATUS_APPROVED || st === STATUS_SUBMITTED || st === STATUS_REGISTERED; }
 const STATUS_REJECTED = "Rejected";
 // Revert replaces outright Reject at every stage of the main 3-level chain
 // (Pending Level 1/2/3 — see canActOnStatus/actionableStatusesForRole and
@@ -6871,7 +6876,7 @@ async function approveDeal(dealId, file, transferOverrides){
     // waiting reason on file before they can be approved — see
     // saveL2DelayReason. Checked against the freshly re-read row.
     if(isL2Overdue(matching[0].values[0], currentStatus) && !l2DelayInfo(matching[0].values[0])){
-      throw new Error('This deal has been waiting more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval. Please ' + (dealLogTableName() === CC_LOG_TABLE_NAME ? 'select and save a Level 2 delay reason' : 'add a Level 2 status update') + ' in the Approval queue before approving.');
+      throw new Error('This deal has been waiting more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval. Please add a Level 2 status update in the Approval queue before approving.');
     }
     if(!agreementFiles.length) throw new Error('Please attach the signed agreement before approving at Level 2.');
     // Apply whatever was typed into the modal's Receiving Account inputs
@@ -8314,7 +8319,7 @@ function statusMatchesFilter(status, filter){
   if(PENDING_LEVEL_GROUPS[filter]) return PENDING_LEVEL_GROUPS[filter].includes(status);
   return status === filter;
 }
-const ALL_CONFIRMATION_STATUSES = [STATUS_PENDING_1, STATUS_REVERTED_1, STATUS_PENDING_DOCS, STATUS_PENDING_2, STATUS_REVERTED_2, STATUS_PENDING_3, STATUS_REVERTED_3, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CHANGE_3, STATUS_PENDING_CANCEL_1, STATUS_PENDING_CANCEL_2, STATUS_APPROVED, STATUS_REJECTED];
+const ALL_CONFIRMATION_STATUSES = [STATUS_PENDING_1, STATUS_REVERTED_1, STATUS_PENDING_DOCS, STATUS_PENDING_2, STATUS_REVERTED_2, STATUS_PENDING_3, STATUS_REVERTED_3, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CHANGE_3, STATUS_PENDING_CANCEL_1, STATUS_PENDING_CANCEL_2, STATUS_APPROVED, STATUS_SUBMITTED, STATUS_REGISTERED, STATUS_REJECTED];
 function confirmationGroupType(g){
   return (g && g.sourceTable === CC_LOG_TABLE_NAME) ? 'carboncredit' : 'recs';
 }
@@ -9279,7 +9284,8 @@ function exportAnalysisToExcel(){
 
 function statusBadge(status){
   const s = status || STATUS_PENDING_1;
-  const color = s === STATUS_APPROVED ? '#1f7a4d'
+  const color = (s === STATUS_APPROVED || s === STATUS_REGISTERED) ? '#1f7a4d'
+    : s === STATUS_SUBMITTED ? '#1565c0'
     : s === STATUS_REJECTED ? '#8a2d1f'
     : s === STATUS_CANCELLED ? '#5a5a5a'
     : isPendingCancelStatus(s) ? '#a8432f'
@@ -9670,10 +9676,9 @@ function renderHistoryTable(el, groups, opts){
     // (canAct — admin2/superadmin in the Approval queue); read-only for
     // everyone else. After Level 2 approves it lives on in the Deal Timeline.
     const l2Delay = l2DelayInfo(v);
-    // RECs: Level 2 status update log, open for the whole of Pending Level 2
-    // (from Level 1 approval until Level 2 approves). Carbon Credit keeps the
-    // dropdown below.
-    if(status === STATUS_PENDING_2 && rowSourceTable !== CC_LOG_TABLE_NAME){
+    // RECs and Carbon Credit: Level 2 status update log, open for the whole of
+    // Pending Level 2 (from Level 1 approval until Level 2 approves).
+    if(status === STATUS_PENDING_2){
       const waitDays = l2WaitingDays(v);
       const waitText = isNaN(waitDays) ? '' : (' — waiting ' + waitDays + ' day' + (waitDays === 1 ? '' : 's') + ' since Level 1 approval');
       const entries = l2UpdateEntries(v);
@@ -11387,7 +11392,7 @@ document.addEventListener('click', (e)=>{
     if(dealStatus === STATUS_PENDING_2){
       const firstRow = logRowsCache.find(r => String(r.values[0][MC.dealId] || '').trim() === dealId && (r._sourceTable||STANDARD_LOG_TABLE_NAME) === dealLogTableName());
       if(firstRow && isL2Overdue(firstRow.values[0], STATUS_PENDING_2) && !l2DelayInfo(firstRow.values[0])){
-        const isRec = dealLogTableName() !== CC_LOG_TABLE_NAME;
+        const isRec = true;
         alert('This deal has been waiting more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval. Please ' + (isRec ? 'add a status update' : 'select and save a reason') + ' in the "Level 2 approval pending" box below this deal before approving.');
         const sel = document.querySelector((isRec ? '.l2-update-controls[data-dealid="' : '.l2-delay-controls[data-dealid="')+dealId.replace(/"/g,'\\"')+'"] '+(isRec ? '.l2-update-text' : '.l2-delay-select'));
         if(sel){
@@ -18955,6 +18960,21 @@ async function addAssetApprovalToList(agreementType, values){
   }
 }
 
+// Overwrites the Status of one existing "Asset Approval Record List" item (Submitted -> Registered).
+async function setAssetApprovalListStatus(itemId, status){
+  if(!assetApprovedListId) assetApprovedListId = ASSET_APPROVAL_LIST_ID;
+  const columnMap = await getAssetApprovalListColumnMap();
+  const fields = {};
+  const col = columnMap['Status'];
+  if(!col) throw new Error('The Asset Approval Record List has no "Status" column.');
+  if(col.type === 'choice' && !col.meta.allowFillIn && col.meta.choices.indexOf(status) === -1) throw new Error('The list\'s Status column is a Choice without "' + status + '" — add it or allow fill-in values.');
+  fields[col.name] = status;
+  const regBy = columnMap['Registered By'], regAt = columnMap['Registered Date'];
+  if(regBy && regBy.type === 'text') fields[regBy.name] = (currentAccount && currentAccount.username) || '';
+  if(regAt && regAt.type === 'dateTime') fields[regAt.name] = new Date().toISOString();
+  await graphFetch("/sites/" + siteId + "/lists/" + assetApprovedListId + "/items/" + itemId + "/fields", { method: "PATCH", body: JSON.stringify(fields) });
+}
+
 /* ---- Finds which of the 3 split tables an Asset ID currently lives in,
    querying LIVE (not the cache) — used by approve/reject, which must act on
    fresh data and can't assume the caller already knows the agreement type.
@@ -19124,7 +19144,7 @@ async function approveAssetDeal(assetId, file, l3Details){
   let nextStatus, byCol, dateCol;
   if(currentStatus === STATUS_PENDING_1){ nextStatus = STATUS_PENDING_2; byCol = mc.approvedBy1; dateCol = mc.approvedDate1; }
   else if(currentStatus === STATUS_PENDING_2){ nextStatus = (await window.adocsReadyForL3(group, assetId)) ? STATUS_PENDING_3 : STATUS_PENDING_DOCS; byCol = mc.approvedBy2; dateCol = mc.approvedDate2; }
-  else if(currentStatus === STATUS_PENDING_3){ nextStatus = STATUS_APPROVED; byCol = mc.approvedBy3; dateCol = mc.approvedDate3; }
+  else if(currentStatus === STATUS_PENDING_3){ nextStatus = STATUS_SUBMITTED; byCol = mc.approvedBy3; dateCol = mc.approvedDate3; }
   else throw new Error('This asset agreement is not waiting on an approval (current status: ' + (currentStatus || 'Unknown') + ').');
   let assignedAssetId = null;
   // A formal Asset ID is assigned only for a brand-new agreement still on its
@@ -19165,7 +19185,7 @@ async function approveAssetDeal(assetId, file, l3Details){
       if(values[mc.generatedHtml]) values[mc.generatedHtml] = patchAssetL3DetailsInHtml(stripAssetSkippedL3Rows(values[mc.generatedHtml], type), l3);
     }
     await updateTableRow(tableName, r.index, values);
-    if(nextStatus === STATUS_APPROVED){
+    if(nextStatus === STATUS_SUBMITTED){
       try{
         const approvedItemId = await addAssetApprovalToList(type, values);
         if(approvedItemId){
@@ -19188,6 +19208,13 @@ async function approveAssetDeal(assetId, file, l3Details){
     const docsGroup = findAssetRowGroupInCache(idForNotifications);
     if(docsGroup) await window.adocsNotifyDocsNeeded(idForNotifications, docsGroup, 'l2');
   }else{
+    if(nextStatus === STATUS_SUBMITTED){
+      // Level 3 done: tell Ops it is Submitted and waiting for the "Registered" tick.
+      try{
+        const opsLink = assetDeepLink(idForNotifications), opsId = friendlyAssetId(idForNotifications);
+        await sendMailGraph([BD_MATCH_OPERATIONS_EMAIL], 'Asset submitted to Ops — ' + opsId, '<p>Asset ID <strong>' + escapeHtml(opsId) + '</strong> has passed Level 3 and is now <strong>Submitted</strong>. Once the devices are registered, open it and tick <strong>Registered</strong>.</p><p><a href="' + opsLink + '">Open it in the Trade Confirmation app</a></p>');
+      }catch(err){ console.warn('Ops notification failed', err); }
+    }
     await notifyNextApproverAsset(nextStatus, idForNotifications, remarksForNotify);
     if(currentStatus === STATUS_PENDING_1){
       // Level 1 passed: Level 2 is told as usual and BD can start uploading, without holding up Level 2.
@@ -19404,7 +19431,7 @@ async function openAssetForResubmit(assetId, mode){
   const status = assetGroupStatus(group);
   const isChange = mode === 'change';
   if(isChange){
-    if(status !== STATUS_APPROVED && status !== STATUS_PENDING_3){ alert('A change can only be requested once the agreement is at Pending Level 3 or Approved.'); return; }
+    if(!isAssetPostL3(status) && status !== STATUS_PENDING_3){ alert('A change can only be requested once the agreement is at Pending Level 3 or later (Submitted / Registered).'); return; }
   }else
   if(!ASSET_RESUBMIT_TO_STATUS[status]){ alert('Only an asset agreement that is still Pending Level 1 or Level 2, or was reverted to you, can be edited and resent.'); return; }
   const me = (currentAccount && currentAccount.username || '').toLowerCase();
@@ -19675,7 +19702,7 @@ async function requestAssetChange(){
   if(!live) throw new Error('This asset agreement could not be found any more — it may have been changed by someone else. Please refresh the page.');
   const oldV = live.rows[0].values[0], omc = live.mc;
   const liveStatus = oldV[omc.status];
-  if(liveStatus !== STATUS_APPROVED && liveStatus !== STATUS_PENDING_3){
+  if(!isAssetPostL3(liveStatus) && liveStatus !== STATUS_PENDING_3){
     throw new Error('A change can only be requested at Pending Level 3 or Approved (current status: ' + (liveStatus || 'Unknown') + '). Please refresh the page.');
   }
   const me = (currentAccount && currentAccount.username || '').toLowerCase();
@@ -19774,7 +19801,7 @@ async function approveAssetChange(assetId){
     for(const ix of old) await deleteTableRow(live.tableName, ix);
   }
   const approvedListErrors = [];
-  if(payload.prevStatus === STATUS_APPROVED){
+  if(isAssetPostL3(payload.prevStatus)){
     const after = await findAssetRowGroupLive(payload.assetId);
     if(after){
       let k = 0;
@@ -19814,7 +19841,7 @@ async function rejectAssetChange(assetId, reason){
   if(oldV[omc.status] !== STATUS_PENDING_CHANGE_3) throw new Error('This asset agreement is not waiting on a change approval (current status: ' + (oldV[omc.status] || 'Unknown') + '). Please refresh the page.');
   if(!canActOnStatus(STATUS_PENDING_CHANGE_3)) throw new Error('You are not able to reject this change.');
   const payload = await loadAssetPendingChange(oldV[omc.rowUid]);
-  const restore = (payload && payload.prevStatus) || (oldV[omc.approvedBy3] ? STATUS_APPROVED : STATUS_PENDING_3);
+  const restore = (payload && payload.prevStatus) || (oldV[omc.approvedBy3] ? STATUS_SUBMITTED : STATUS_PENDING_3);
   const nowIso = new Date().toISOString();
   const histEntry = 'Change REJECTED by Admin Level 3 on ' + auditTimestampLabel() + ' by ' + (currentAccount.username || 'unknown') + ' — live details unchanged\nReason: ' + trimmed;
   for(let i = 0; i < live.rows.length; i++){
@@ -20178,7 +20205,7 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
     const canEditResend = (scope === 'mine' || scope === 'queue') && canBuildAgreement() && (currentUserRole === 'superadmin' || (isOwner && !!ASSET_RESUBMIT_TO_STATUS[status])); // Super Admin sees the button on every row (it only works at a valid status)
     // Post-approval "Request edit" (Pending Level 3 / Approved) and Level 3's
     // decision on it — see requestAssetChange.
-    const canRequestChange = (scope === 'mine' || scope === 'admin') && canBuildAgreement() && (currentUserRole === 'superadmin' || (isOwner && (status === STATUS_APPROVED || status === STATUS_PENDING_3)));
+    const canRequestChange = (scope === 'mine' || scope === 'admin') && canBuildAgreement() && (currentUserRole === 'superadmin' || (isOwner && (isAssetPostL3(status) || status === STATUS_PENDING_3)));
     const canDecideChange = scope === 'queue' && status === STATUS_PENDING_CHANGE_3 && canActOnStatus(status);
     const revertTitle = status === STATUS_PENDING_1
       ? 'Send this back to the submitter with a comment instead of rejecting it outright — they can edit and resubmit for Level 1 approval.'
@@ -20231,7 +20258,7 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
         '<strong>Requested change'+(v[mc.rejectedBy]?(' by '+escapeHtml(v[mc.rejectedBy])):'')+' — waiting on Admin Level 3; the details above are still the current ones:</strong><br>' + escapeHtmlMultiline(v[mc.rejectReason]) +
         '</div></td></tr>';
     }
-    if((status === STATUS_APPROVED || status === STATUS_PENDING_3) && v[mc.rejectReason]){
+    if((isAssetPostL3(status) || status === STATUS_PENDING_3) && v[mc.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
         '<div style="background:#fdecea;border:1px solid #e2a49a;color:#8a2d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
         '<strong>Change request rejected'+(v[mc.rejectedBy]?(' by '+escapeHtml(v[mc.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[mc.rejectReason]) +
@@ -20358,7 +20385,7 @@ function renderAssetAnalysisExtension(){
     '<p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px;">Deal Date filters on the Agreement Start Date. ' + escapeHtml(byType) + '</p>' +
     '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;">' +
       tile('Total', groups.length) + tile('Pending L1', st(STATUS_PENDING_1)) + tile('Pending documents', st(STATUS_PENDING_DOCS)) + tile('Pending L2', st(STATUS_PENDING_2)) +
-      tile('Pending L3', st(STATUS_PENDING_3)) + tile('Returned', reverted) + tile('Approved', st(STATUS_APPROVED)) +
+      tile('Pending L3', st(STATUS_PENDING_3)) + tile('Returned', reverted) + tile('Submitted', count(g => [STATUS_SUBMITTED, STATUS_APPROVED].includes(assetGroupStatus(g)))) + tile('Registered', st(STATUS_REGISTERED)) +
     '</div>' +
     (groups.length
       ? '<div id="asset-analysis-table-wrap" style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;"><tr>' +
@@ -20897,22 +20924,20 @@ function renderAssetKpis(host){
   let groups = [];
   try{ groups = getAssetGroupsForScope(isAdmin ? 'admin' : 'mine'); }catch(_){}
   const now = new Date(), ym = now.getFullYear()*12 + now.getMonth();
-  const cnt = { action:0, p1:0, pd:0, p2:0, p3:0, ret:0, appr:0 };
+  const cnt = { action:0, p1:0, pd:0, p2:0, p3:0, ret:0, sub:0, reg:0 };
   groups.forEach(g=>{
     const st = assetGroupStatus(g);
     if(isAdmin && canActOnStatus(st) && PENDING_STATUSES.includes(st)) cnt.action++;
     if(st === STATUS_PENDING_DOCS) cnt.pd++;
     if(st === STATUS_PENDING_1) cnt.p1++; else if(st === STATUS_PENDING_2) cnt.p2++; else if(st === STATUS_PENDING_3) cnt.p3++;
     if(REVERT_STATUS_INFO[st]) cnt.ret++;
-    if(st === STATUS_APPROVED){
-      const d = parseStoredDateToDate(String(g.rows[0].values[0][g.mc.approvedDate3] || '').slice(0,10));
-      if(d && d.getUTCFullYear()*12 + d.getUTCMonth() === ym) cnt.appr++;
-    }
+    if(st === STATUS_SUBMITTED || st === STATUS_APPROVED) cnt.sub++;
+    if(st === STATUS_REGISTERED) cnt.reg++;
   });
   const tiles = [];
   if(isAdmin) tiles.push(['action','Awaiting my action',cnt.action,'accent']);
   tiles.push(['p1','Pending L1',cnt.p1,'warn'],['pdocs','Pending documents',cnt.pd,'warn'],['p2','Pending L2',cnt.p2,'warn'],['p3','Pending L3',cnt.p3,'warn'],
-    ['returned','Returned to submitter',cnt.ret,'bad'],['appr','Approved this month',cnt.appr,'ok']);
+    ['returned','Returned to submitter',cnt.ret,'bad'],['sub','Submitted (with Ops)',cnt.sub,'warn'],['reg','Registered',cnt.reg,'ok']);
   host.innerHTML = tiles.map(t => '<button type="button" class="kpi '+t[3]+(t[2]?' has':'')+'" data-kpi="'+t[0]+'"><span class="n">'+t[2]+'</span><span class="l">'+t[1]+'</span></button>').join('');
 }
 // "Returned to submitter" tile (Asset only) is handled in the KPI strip click
@@ -21260,7 +21285,7 @@ document.getElementById('redemption-refresh-btn').addEventListener('click', ()=>
       return;
     }
     if(k==='action'){ sec='queue'; prefix='queue'; var a=actionableStatusesForRole(currentUserRole); status = a.length===1 ? a[0] : ''; }
-    else if(k==='appr'){ sec=isAdmin?'all':'my'; prefix=isAdmin?'admin':'history'; status=STATUS_APPROVED; }
+    else if(k==='appr'||k==='sub'||k==='reg'){ sec=isAdmin?'all':'my'; prefix=isAdmin?'admin':'history'; status = k==='sub' ? STATUS_SUBMITTED : (k==='reg' ? STATUS_REGISTERED : STATUS_APPROVED); }
     else { sec=isAdmin?'queue':'my'; prefix=isAdmin?'queue':'history'; status=({p1:STATUS_PENDING_1,p2:STATUS_PENDING_2,p3:STATUS_PENDING_3})[k]; }
     if(k==='pdocs'){ sec=isAdmin?'all':'my'; prefix=isAdmin?'admin':'history'; status=STATUS_PENDING_DOCS; }
     setConfirmationSection(sec); setFilter(prefix,status);
@@ -22863,7 +22888,7 @@ async function graphFetchAll(path){
   const MAX_BYTES = 100 * 1024 * 1024;
   const SIMPLE_BYTES = 4 * 1024 * 1024;
   const CHUNK = 10 * 1024 * 1024;
-  const VIEW_STATUSES = () => [STATUS_PENDING_DOCS, STATUS_REVERTED_2, STATUS_PENDING_2, STATUS_PENDING_3, STATUS_PENDING_CHANGE_3, STATUS_APPROVED, STATUS_REVERTED_3];
+  const VIEW_STATUSES = () => [STATUS_PENDING_DOCS, STATUS_REVERTED_2, STATUS_PENDING_2, STATUS_PENDING_3, STATUS_PENDING_CHANGE_3, STATUS_APPROVED, STATUS_SUBMITTED, STATUS_REGISTERED, STATUS_REVERTED_3];
   let S = null;            // open agreement: {assetId, group, folder, manifest, files:{rowUid:[driveItem]}}
   let sub = 'form', busy = false, loadSeq = 0, urlOpened = false;
 
@@ -23586,23 +23611,96 @@ function appxOpenEditor(g, assetId, onUse, opts){
   }
 
   /* Timeline: from Level 1 approval (uploads open) to Level 3 being triggered. */
+  const canAddL2Update = g => (currentUserRole === 'admin2' || currentUserRole === 'superadmin') && [STATUS_PENDING_DOCS, STATUS_PENDING_2].includes(assetGroupStatus(g)) && !String(g.rows[0].values[0][g.mc.approvedBy2] || '').trim() && !String(g.rows[0].values[0][g.mc.approvedDate2] || '').trim();
+  const l2Updates = () => (S && S.manifest && Array.isArray(S.manifest.l2Updates)) ? S.manifest.l2Updates : [];
+  /* Level 2 status updates for an agreement: free text, each kept with its date, open from Level 1 approval until Level 2 approves.
+     Stored in the agreement's record file (l2Updates), so no new column is needed. */
+  function l2UpdateCardHtml(g){
+    if(!String(g.rows[0].values[0][g.mc.approvedDate1] || '').trim()) return '';
+    const list = l2Updates(), can = canAddL2Update(g);
+    if(!list.length && !can) return '';
+    const items = list.length ? list.map(u => '<div style="padding:4px 0;border-top:1px solid rgba(128,128,128,.3);"><span class="card-note" style="margin:0;">' + esc(String(u.at || '').slice(0, 16).replace('T', ' ')) + (u.by ? ' · ' + esc(u.by) : '') + '</span><br><span style="white-space:pre-wrap;">' + esc(u.text) + '</span></div>').join('') : '<p class="card-note" style="margin:4px 0;">No Level 2 updates yet.</p>';
+    return '<div class="card"><h3 style="margin-top:0;">Level 2 status updates</h3><p class="card-note" style="margin-top:0;">Level 2 records where this agreement stands. Open from Level 1 approval until Level 2 approves; every update is kept with its date and name.</p>' + items +
+      (can ? '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;"><textarea id="adocs-l2u-text" rows="2" maxlength="1000" placeholder="Write a status update (e.g. under negotiation, waiting for counterparty signature)" style="min-width:260px;flex:1;"' + (busy ? ' disabled' : '') + '></textarea><button type="button" id="adocs-l2u-add"' + (busy ? ' disabled' : '') + '>Add update</button></div>' : '') + '</div>';
+  }
+  /* Ops ticks "Registered" once the devices are registered. Ops = Admin Level 3 and Super Admin. */
+  function canRegister(g){
+    const st = assetGroupStatus(g);
+    return (currentUserRole === 'admin3' || currentUserRole === 'superadmin') && (st === STATUS_SUBMITTED || st === STATUS_APPROVED);
+  }
+  function registerCardHtml(g, status){
+    if(status === STATUS_REGISTERED){
+      const r = S.manifest && S.manifest.registered;
+      return '<div class="card" style="border-left:4px solid #2e7d32;"><p class="card-note" style="margin:0;">Registered' + (r ? ' by ' + esc(r.by || '') + ' on ' + esc(String(r.at || '').slice(0, 16).replace('T', ' ')) : '') + '. The status is updated in the Asset Approval Record List and the masterlist.</p></div>';
+    }
+    if(status !== STATUS_SUBMITTED && status !== STATUS_APPROVED) return '';
+    return '<div class="card"><h3 style="margin-top:0;">Ops registration</h3><p class="card-note" style="margin-top:0;">This agreement is Submitted to Ops. Tick “Registered” once the devices are registered: the status becomes Registered here, in the Asset Approval Record List and in the masterlist.</p>' +
+      (canRegister(g) ? '<label style="display:flex;gap:8px;align-items:center;font-weight:600;"><input type="checkbox" id="adocs-register"' + (busy ? ' disabled' : '') + '> Registered</label>' : '<p class="card-note" style="margin:0;">Only Admin Level 3 or Super Admin (Ops) can tick this.</p>') + '</div>';
+  }
+  async function registerAsset(){
+    if(!confirm('Mark this agreement as Registered? The status will change in the form, the Asset Approval Record List and the masterlist.')){ render(); return; }
+    await change('Marking as Registered…', async () => {
+      const g = S.group;
+      if(!canRegister(g)) throw new Error('Only Admin Level 3 or Super Admin can mark a Submitted agreement as Registered.');
+      const now = new Date().toISOString(), who = currentAccount.username || 'unknown';
+      const entry = 'Status changed to REGISTERED by ' + who + ' (Ops) on ' + auditTimestampLabel();
+      const errors = [];
+      let k = 0;
+      for(const r of g.rows){
+        k++;
+        const values = cloneRowValues(r.values[0]);
+        values[g.mc.status] = STATUS_REGISTERED;
+        if(k === 1) values[g.mc.description] = appendAssetHistory(values[g.mc.description], entry);
+        await updateTableRow(g.tableName, r.index, values);
+        try{
+          const itemId = String(values[g.mc.approvedListItemId] || '').trim();
+          if(itemId) await setAssetApprovalListStatus(itemId, STATUS_REGISTERED);
+          else{
+            const created = await addAssetApprovalToList(g.type, values);
+            if(created){ values[g.mc.approvedListItemId] = String(created); await updateTableRow(g.tableName, r.index, values); }
+          }
+        }catch(err){ console.error(err); errors.push('Device ' + k + ': ' + err.message); }
+      }
+      const m = await readManifest(S.folder, S.store, g);
+      S.manifest.registered = { at: now, by: who };
+      await writeManifest();
+      await loadAllAssetLogTables();
+      refreshAssetQueueAndHistoryUi();
+      return 'Registered.' + (errors.length ? ' The row status is saved, but the Asset Approval Record List update failed:\n' + errors.join('\n') : '');
+    }, { allow: canRegister });
+  }
+  async function addL2Update(){
+    const ta = $('adocs-l2u-text'), text = String((ta && ta.value) || '').replace(/\s*[\r\n]+\s*/g, ' ').trim();
+    if(!text){ ropsShowStatus('adocs-status', 'Please write the update first.', false); return; }
+    if(text.length > 1000){ ropsShowStatus('adocs-status', 'Please keep the update under 1000 characters.', false); return; }
+    await change('Saving update…', async () => {
+      if(!canAddL2Update(S.group)) throw new Error('Level 2 updates can only be added until Level 2 approves.');
+      const m = await readManifest(S.folder, S.store, S.group);
+      S.manifest.l2Updates = (Array.isArray(m.l2Updates) ? m.l2Updates : []).concat([{ at: new Date().toISOString(), by: currentAccount.username, text }]);
+      await writeManifest();
+      return 'Update saved.';
+    }, { allow: canAddL2Update });
+  }
   function timelineHtml(g, status){
     const v = g.rows[0].values[0], mc = g.mc;
     const d = x => { const t = String(x || '').trim(); return t ? esc(t.slice(0, 10)) : ''; };
     const l1 = String(v[mc.approvedDate1] || '').trim(), l2 = String(v[mc.approvedDate2] || '').trim();
     const sub = S && S.manifest && S.manifest.submission ? String(S.manifest.submission.submittedAt || '').trim() : '';
-    const atL3 = [STATUS_PENDING_3, STATUS_PENDING_CHANGE_3, STATUS_APPROVED, STATUS_REVERTED_3].includes(status);
+    const atL3 = [STATUS_PENDING_3, STATUS_PENDING_CHANGE_3, STATUS_APPROVED, STATUS_SUBMITTED, STATUS_REGISTERED, STATUS_REVERTED_3].includes(status);
+    const l3done = String(v[mc.approvedDate3] || '').trim(), reg = (S && S.manifest && S.manifest.registered) || null;
     const l3 = atL3 ? (sub && l2 ? (sub > l2 ? sub : l2) : (sub || l2)) : '';
     const steps = [
-      { t:'Level 1 approved — BD can upload', d:l1, done:!!l1 },
+      { t:'Level 1 approved — BD can upload', d:l1, done:!!l1 }].concat(l2Updates().map(u => ({ t:'Level 2 update', d:u.at, cur:true, n:u.text }))).concat([
       { t:'BD uploads documents (Level 2 not held up)', d:'', done:!!sub, cur:!!l1 && !sub },
       { t:'Documents submitted', d:sub, done:!!sub },
       { t:'Level 2 approved', d:l2, done:!!l2, cur:!!l1 && !l2 },
-      { t:'Level 3 triggered', d:l3, done:atL3, cur:!atL3 && !!l2 && !sub, wait:!atL3 && !!l2 && !sub }
-    ];
+      { t:'Level 3 triggered', d:l3, done:atL3, cur:!atL3 && !!l2 && !sub, wait:!atL3 && !!l2 && !sub },
+      { t:'Level 3 approved — Submitted to Ops', d:l3done, done:isAssetPostL3(status) },
+      { t:'Registered (ticked by Ops)', d:reg ? reg.at : '', done:status === STATUS_REGISTERED, cur:status === STATUS_SUBMITTED || status === STATUS_APPROVED, n:reg && reg.by ? 'by ' + reg.by : '' }
+    ]);
     const row = (s, i) => {
       const c = s.done ? '#2e7d32' : (s.cur ? '#ed6c02' : '#9e9e9e');
-      return '<div style="display:flex;align-items:flex-start;gap:10px;margin:6px 0;"><span style="flex:none;width:20px;height:20px;border-radius:50%;background:' + c + ';color:#fff;font-size:12px;text-align:center;line-height:20px;">' + (s.done ? '✓' : (i + 1)) + '</span><span><strong>' + esc(s.t) + '</strong>' + (s.d ? ' <span class="card-note" style="margin:0;">' + d(s.d) + '</span>' : '') + (s.wait ? ' <span class="card-note" style="margin:0;color:#ed6c02;">— waiting for BD to complete and submit the documents</span>' : '') + '</span></div>';
+      return '<div style="display:flex;align-items:flex-start;gap:10px;margin:6px 0;"><span style="flex:none;width:20px;height:20px;border-radius:50%;background:' + c + ';color:#fff;font-size:12px;text-align:center;line-height:20px;">' + (s.done ? '✓' : (i + 1)) + '</span><span><strong>' + esc(s.t) + '</strong>' + (s.d ? ' <span class="card-note" style="margin:0;">' + d(s.d) + '</span>' : '') + (s.wait ? ' <span class="card-note" style="margin:0;color:#ed6c02;">— waiting for BD to complete and submit the documents</span>' : '') + (s.n ? '<div class="card-note" style="margin:2px 0 0;white-space:pre-wrap;">' + esc(s.n) + '</div>' : '') + '</span></div>';
     };
     const window_ = !l1 ? 'Upload opens when Level 1 approves.' : (sub ? 'Upload window closed on ' + d(sub) + ' (documents submitted).' : 'Upload window open since ' + d(l1) + ' and stays open until the documents are submitted.');
     return '<div class="card"><h3 style="margin-top:0;">Timeline</h3><p class="card-note" style="margin-top:0;">' + window_ + ' Level 3 is only triggered after Level 2 has approved and the documents are complete.</p>' + steps.map(row).join('') + '</div>';
@@ -23622,7 +23720,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     else if(status === STATUS_PENDING_2) note = S.manifest && S.manifest.submission ? 'Documents submitted. Level 2 can approve at any time; Level 3 is triggered once Level 2 has approved.' : 'Level 1 has approved. You can upload the documents now; this does not hold up Level 2. If they are not complete when Level 2 approves, Level 3 waits until you submit them.';
     else if(status === STATUS_REVERTED_2) note = 'Level 2 sent this back: ' + (v[g.mc.rejectReason] || '(no comment)') + ' Fix the documents and submit again, or use “Edit & resend” if the agreement details are wrong.';
     else note = 'Status: ' + status + '. Documents are read-only.';
-    let html = bulk + '<div class="card"><p class="card-note" style="margin:0;white-space:pre-wrap;">' + esc(note) + '</p></div>' + timelineHtml(g, status);
+    let html = bulk + '<div class="card"><p class="card-note" style="margin:0;white-space:pre-wrap;">' + esc(note) + '</p></div>' + timelineHtml(g, status) + registerCardHtml(g, status) + l2UpdateCardHtml(g);
     html += checkHtml();
     if(status === gateStage(g) && S.signoff){
       const so = S.signoff, nxt = 'Level 3';
@@ -24593,6 +24691,9 @@ function appxOpenEditor(g, assetId, onUse, opts){
       addFiles(card, checklist(c)[Number(e.target.dataset.input)], e.target.files);
     }
   });
+  $('adocs-body').addEventListener('change', e => {
+    if(e.target && e.target.id === 'adocs-register' && e.target.checked && S){ registerAsset(); }
+  });
   $('adocs-body').addEventListener('click', e => {
     const b = e.target.closest('button'); if(!b) return;
     if(b.id === 'adocs-reopen-all'){ reopenAllPending2(); return; }
@@ -24600,6 +24701,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(b.id === 'adocs-migrate-rec'){ moveRecordFolders(); return; }
     if(!S) return;
     if(b.id === 'adocs-submit'){ submitForLevel2(); return; }
+    if(b.id === 'adocs-l2u-add'){ addL2Update(); return; }
     if(b.id === 'adocs-reopen'){ reopenForDocs(); return; }
     if(b.id === 'adocs-return'){ returnToBd(); return; }
     if(b.id === 'adocs-appx-send'){ sendAppendix(); return; }
