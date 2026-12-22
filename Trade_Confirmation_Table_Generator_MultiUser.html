@@ -19959,6 +19959,18 @@ function openAssetL3ApproveModal(assetId){
   if(first) first.focus();
   readAssetL3FromAgreement(assetId, g);
 }
+function assetL2UpdatesHtml(arr){
+  if(!arr || !arr.length) return '<div class="l2-update-meta">No Level 2 updates yet.</div>';
+  return arr.map(u => '<div style="padding:4px 0;border-top:1px solid #e8c99a;"><span class="l2-update-meta">' + escapeHtml(String(u.at || '').slice(0, 16).replace('T', ' ')) + (u.by ? ' · ' + escapeHtml(u.by) : '') + '</span><br>' + escapeHtmlMultiline(u.text || '') + '</div>').join('');
+}
+document.addEventListener('toggle', e => {
+  const box = e.target;
+  if(!box || !box.classList || !box.classList.contains('asset-l2u-box') || !box.open || box.dataset.loaded) return;
+  box.dataset.loaded = '1';
+  const list = box.querySelector('.asset-l2u-list');
+  if(typeof window.adocsL2Updates !== 'function') return;
+  window.adocsL2Updates(box.dataset.assetid).then(arr => { if(list){ list.className = 'asset-l2u-list'; list.innerHTML = assetL2UpdatesHtml(arr); } }).catch(err => { delete box.dataset.loaded; if(list) list.textContent = 'Could not load the updates: ' + err.message; });
+}, true);
 function showAssetL3Preview(files){
   const pv = document.getElementById('asset-l3-preview'), card = document.getElementById('asset-l3-approve-modal-card');
   if(!pv || !files.length) return;
@@ -20311,8 +20323,6 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
       '<td style="padding:6px;">'+statusBadge(status)+
         (trail ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">'+trail+'</div>' : '')+
         (agreementUrl ? '<div style="font-size:11px;margin-top:2px;">'+agreementLinksHtml(agreementUrl, '<br>')+'</div>' : '')+
-        ((status === STATUS_SUBMITTED || status === STATUS_APPROVED) && window.adocsCanRegister && window.adocsCanRegister(g)
-          ? '<label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;margin-top:6px;cursor:pointer;" title="Ops: tick once the devices are registered."><input type="checkbox" class="asset-history-register-cb" data-assetid="'+id+'"> Registered</label>' : '')+
         (isTaggedViewer
           ? '<div style="font-size:11px;color:#4a2d63;margin-top:2px;">👁 You\'re tagged on this agreement — view only</div>'
           : (taggedBdName ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Tagged: '+escapeHtml(taggedBdName)+' (view only)</div>' : ''))+
@@ -20326,6 +20336,8 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
           ' <button type="button" class="secondary asset-history-reject-change-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;color:#8a2d1f;border-color:#c1493a;" title="Discard the requested change — the agreement stays as it is.">Reject change</button>' : '') +
         (canRequestChange ? ' <button type="button" class="secondary asset-history-request-change-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;" title="Change any detail of this agreement — the current details stay live until Admin Level 3 approves the change.">Request edit</button>' : '') +
         (canEditResend ? ' <button type="button" class="secondary asset-history-edit-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;" title="'+escapeHtml(status === STATUS_PENDING_1 ? 'Reopen this asset agreement in the Asset tab and correct it before Level 1 approves — it stays at Pending Level 1 and the change is saved in the edit history.' : status === STATUS_PENDING_2 || status === STATUS_PENDING_DOCS ? 'Reopen this asset agreement in the Asset tab, make the change and resubmit — Level 2 hasn\'t acted yet, so it goes back through Level 1 approval again.' : 'Reopen this asset agreement in the Asset tab, make the change and resubmit — it goes straight back to the level that returned it.')+'">Edit &amp; resend</button>' : '') +
+        ((status === STATUS_SUBMITTED || status === STATUS_APPROVED) && window.adocsCanRegister && window.adocsCanRegister(g)
+          ? '<div style="margin-top:8px;"><label style="display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:600;cursor:pointer;" title="Ops: tick once the devices are registered."><input type="checkbox" class="asset-history-register-cb" data-assetid="'+id+'"> Registered</label></div>' : '') +
       '</td></tr>';
     if(status === STATUS_REJECTED && v[mc.rejectReason]){
       html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
@@ -20351,6 +20363,18 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
         '<div style="background:#fdecea;border:1px solid #e2a49a;color:#8a2d1f;border-radius:6px;padding:8px 10px;font-size:12px;">' +
         '<strong>Change request rejected'+(v[mc.rejectedBy]?(' by '+escapeHtml(v[mc.rejectedBy])):'')+':</strong> '+escapeHtmlMultiline(v[mc.rejectReason]) +
         '</div></td></tr>';
+    }
+    // Level 2 status updates for Asset (same idea as RECs / Carbon Credit): open from Level 1 approval until Level 2 approves.
+    if((status === STATUS_PENDING_DOCS || status === STATUS_PENDING_2 || status === STATUS_REVERTED_2) && String(v[mc.approvedDate1] || '').trim() && !String(v[mc.approvedBy2] || '').trim() && !String(v[mc.approvedDate2] || '').trim()){
+      const d1 = parseStoredDateToDate(String(v[mc.approvedDate1] || '').slice(0,10));
+      const wd = d1 ? Math.max(0, Math.floor((Date.now() - d1.getTime()) / 86400000)) : NaN;
+      const wt = isNaN(wd) ? '' : (' — waiting ' + wd + ' day' + (wd === 1 ? '' : 's') + ' since Level 1 approval');
+      const canL2u = currentUserRole === 'admin2' || currentUserRole === 'superadmin';
+      html += '<tr><td colspan="'+colCount+'" style="padding:0 6px 10px;">' +
+        '<details class="l2-delay-box asset-l2u-box" data-assetid="'+id+'"><summary class="box-toggle"><strong>⏳ Level 2 approval pending'+escapeHtml(wt)+'</strong> <span class="box-toggle-hint">(click to view)</span></summary>' +
+        '<div class="asset-l2u-list l2-update-meta" style="margin-top:4px;">Loading updates…</div>' +
+        (canL2u ? '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;"><textarea class="asset-l2u-text" rows="2" maxlength="1000" placeholder="Write a status update (e.g. under negotiation, waiting for counterparty signature)" style="min-width:260px;flex:1;font-size:12px;padding:4px 6px;"></textarea><button type="button" class="secondary asset-l2u-add-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;">Add update</button></div>' : '') +
+        '</details></td></tr>';
     }
     const rowRevertInfo = REVERT_STATUS_INFO[status];
     if(rowRevertInfo && v[mc.rejectReason]){
@@ -20603,6 +20627,14 @@ document.addEventListener('click', function(e){
       approve.disabled = true;
       approveAssetDeal(id).catch(err => { console.error('Asset approve failed', err); alert('Approve failed: ' + err.message); approve.disabled = false; });
     }
+    return;
+  }
+  const l2uBtn = e.target.closest('.asset-l2u-add-btn');
+  if(l2uBtn){
+    const box = l2uBtn.closest('.asset-l2u-box'), ta = box && box.querySelector('.asset-l2u-text'), list = box && box.querySelector('.asset-l2u-list');
+    if(!ta) return;
+    l2uBtn.disabled = true;
+    window.adocsAddL2Update(l2uBtn.dataset.assetid, ta.value).then(arr => { ta.value = ''; if(list) list.innerHTML = assetL2UpdatesHtml(arr); }).catch(err => { console.error(err); alert('Could not save the update: ' + err.message); }).finally(() => { l2uBtn.disabled = false; });
     return;
   }
   const regCb = e.target.closest('.asset-history-register-cb');
@@ -23798,6 +23830,29 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(errors.length) alert('The status is now Registered in the form, but the Asset Approval Record List update failed:\n' + errors.join('\n'));
   };
   window.adocsCanRegister = g => canRegister(g);
+  /* Level 2 status updates from the Asset list rows (same record as the Document Checklist card). */
+  async function l2Manifest(assetId){
+    const g = findAssetRowGroupInCache(assetId);
+    if(!g) throw new Error('Could not find this agreement. Please refresh and try again.');
+    const st = await storeForName(String(g.rows[0].values[0][g.mc.bdInCharge] || '').trim());
+    const folder = await agreementFolder(assetId, false, st);
+    return { g, st, folder, manifest: await readManifest(folder, st, g) };
+  }
+  window.adocsL2Updates = async function(assetId){
+    const m = await l2Manifest(assetId);
+    return Array.isArray(m.manifest.l2Updates) ? m.manifest.l2Updates : [];
+  };
+  window.adocsAddL2Update = async function(assetId, text){
+    text = String(text || '').replace(/\s*[\r\n]+\s*/g, ' ').trim();
+    if(!text) throw new Error('Please write the update first.');
+    if(text.length > 1000) throw new Error('Please keep the update under 1000 characters.');
+    await loadAllAssetLogTables();
+    const m = await l2Manifest(assetId);
+    if(!canAddL2Update(findAssetRowGroupInCache(assetId) || m.g)) throw new Error('Level 2 updates can only be added by Admin Level 2 until Level 2 approves.');
+    m.manifest.l2Updates = (Array.isArray(m.manifest.l2Updates) ? m.manifest.l2Updates : []).concat([{ at: new Date().toISOString(), by: currentAccount.username, text }]);
+    await putBlob(m.st, m.folder, MANIFEST, new Blob([JSON.stringify(m.manifest, null, 2)], { type:'application/json' }), 'application/json');
+    return m.manifest.l2Updates;
+  };
   async function addL2Update(){
     const ta = $('adocs-l2u-text'), text = String((ta && ta.value) || '').replace(/\s*[\r\n]+\s*/g, ' ').trim();
     if(!text){ ropsShowStatus('adocs-status', 'Please write the update first.', false); return; }
