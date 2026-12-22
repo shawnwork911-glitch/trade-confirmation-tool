@@ -1720,7 +1720,9 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
       <p class="card-title">Device</p>
       <button type="button" class="section-lock" data-section="asset-products" title="Lock this whole section">🔓 Lock section</button>
     </div>
-    <div class="trade-count-row">
+    <div style="margin:0 0 10px;"><label style="display:inline-flex;align-items:center;gap:8px;margin:0;cursor:pointer;"><input type="checkbox" id="asset-device-info-known" checked style="width:auto;margin:0;"> I have the device information</label>
+      <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">Untick if the device details are not known yet. Only an estimated capacity is entered, shown to Level 1 approval; the device details stay empty and BD fills them from the documents later.</div></div>
+    <div class="trade-count-row" id="asset-product-count-row">
       <label style="margin:0;">Number of devices</label>
       <input type="number" id="asset-product-count" min="1" max="50" step="1" value="1" inputmode="numeric"/>
     </div>
@@ -17500,13 +17502,14 @@ async function onNotifPanelClick(e){
   // Every per-product field, by id suffix (asset-p<N>-<suffix>). Used to
   // carry values across a re-render (product count change) and to shift
   // values up when a product is removed.
+  let deviceInfoKnown = true;
   const ASSET_PRODUCT_SUFFIXES = ['owner','scheme-type','capacity','coordinate','asset-address','asset-city','rec-start','rec-end','cod'];
   const ASSET_PRODUCT_DATE_SUFFIXES = ['rec-start','rec-end','cod'];
   function renderProducts(){
     const container = document.getElementById('asset-products-container');
     const prev = {};
     for(let i=1;i<=50;i++){
-      if(!document.getElementById('asset-p'+i+'-owner')) continue;
+      if(!document.getElementById('asset-p'+i+'-capacity')) continue;
       prev[i] = {};
       ASSET_PRODUCT_SUFFIXES.forEach(sfx=>{
         const el = document.getElementById('asset-p'+i+'-'+sfx);
@@ -17515,8 +17518,17 @@ async function onNotifPanelClick(e){
       ['usage-sc','usage-ot'].forEach(sfx=>{ const el = document.getElementById('asset-p'+i+'-'+sfx); prev[i][sfx] = el ? el.checked : false; });
     }
     let html = '';
+    const cntRow = document.getElementById('asset-product-count-row'); if(cntRow) cntRow.style.display = deviceInfoKnown ? '' : 'none';
+    const knownCb = document.getElementById('asset-device-info-known'); if(knownCb) knownCb.checked = deviceInfoKnown;
+    if(!deviceInfoKnown) productCount = 1;
     for(let i=1;i<=productCount;i++){
       const id = sfx => 'asset-p'+i+'-'+sfx;
+      if(!deviceInfoKnown){
+        html += '<div class="trade-block"><div class="grid">'+
+          lockableField('Estimated Capacity (MWac)', '<input type="text" inputmode="decimal" class="numeric-decimal-only" id="'+id('capacity')+'" placeholder="e.g. 1.5"/>', id('capacity'))+
+        '</div><p class="card-note" style="margin:6px 0 0;">Shown to Level 1 approval only. The device details stay empty until BD fills them from the documents.</p></div>';
+        continue;
+      }
       html += '<div class="trade-block">'+
         (productCount>1 ? '<button type="button" class="remove-row-btn" data-remove-asset-product="'+i+'">Remove</button>' : '')+
         '<p class="trade-title">Device '+i+'</p>'+
@@ -17867,10 +17879,11 @@ async function onNotifPanelClick(e){
     return out;
   }
   const assetUsageOf = i => assetUsageFromForm(i);
-  const productCols = () => ['Device Owner Name','Scheme Type','Capacity (MWac)','Coordinate','Asset Address Line','Asset City, State/Province','REC Issuance start date','REC Issuance end date','COD'].concat(agreementType === 'Self Manage' ? ['Device Usage'] : []);
+  const productCols = () => !deviceInfoKnown ? ['Estimated Capacity (MWac)'] : ['Device Owner Name','Scheme Type','Capacity (MWac)','Coordinate','Asset Address Line','Asset City, State/Province','REC Issuance start date','REC Issuance end date','COD'].concat(agreementType === 'Self Manage' ? ['Device Usage'] : []);
   function buildProductRows(){
     const rows = [];
     for(let i=1;i<=productCount;i++){
+      if(!deviceInfoKnown){ rows.push([val('asset-p'+i+'-capacity')]); continue; }
       rows.push([
         val('asset-p'+i+'-owner'),
         val('asset-p'+i+'-scheme-type'),
@@ -17962,6 +17975,7 @@ async function onNotifPanelClick(e){
     agreementType = 'Outright Purchase';
     yearCount = 1;
     productCount = 1;
+    deviceInfoKnown = true;
     buildHeaderFields();
     syncSegmentedUi();
     renderPricingSection();
@@ -17998,6 +18012,7 @@ async function onNotifPanelClick(e){
       productCount = n;
       renderProducts();
     });
+    document.getElementById('asset-device-info-known').addEventListener('change', (e)=>{ setDeviceMode(e.target.checked); setAssetSaveEnabled(false); });
     document.getElementById('asset-generate-btn').addEventListener('click', generateOutput);
     document.addEventListener('input', (e)=>{
       if(e.target.closest('#asset-company-fields, #asset-agreement-fields, #asset-products-container, #asset-pricing-body') || e.target.id==='asset-product-count') setAssetSaveEnabled(false);
@@ -18035,11 +18050,25 @@ async function onNotifPanelClick(e){
      closure (agreementType/yearCount/productCount) rather than as DOM
      elements, and reaching the last-generated preview HTML/plain text so a
      save doesn't have to regenerate it independently. */
-  window.assetGetState = function(){ return { agreementType, yearCount, productCount }; };
+  function setDeviceMode(known){
+    deviceInfoKnown = !!known;
+    if(!deviceInfoKnown) productCount = 1;
+    const cnt = document.getElementById('asset-product-count'); if(cnt) cnt.value = productCount;
+    renderProducts();
+  }
+  /* After a saved agreement / draft is restored: no device details but a capacity = the "estimate only" mode. */
+  window.assetSyncDeviceMode = function(flag){
+    if(flag === true || flag === false){ setDeviceMode(flag); return; }
+    const g = sfx => { const el = document.getElementById('asset-p1-'+sfx); return el ? String(el.value || '').trim() : ''; };
+    const onlyCap = productCount === 1 && g('capacity') && !['owner','coordinate','asset-address','asset-city','rec-start','rec-end','cod'].some(g);
+    setDeviceMode(!onlyCap);
+  };
+  window.assetGetState = function(){ return { agreementType, yearCount, productCount, deviceInfoKnown }; };
   window.assetSetState = function(type, yc, pc){
     agreementType = (type === 'Self Manage' || type === 'Profit Sharing') ? type : 'Outright Purchase';
     yearCount = Math.min(20, Math.max(1, parseInt(yc, 10) || 1));
     productCount = Math.min(50, Math.max(1, parseInt(pc, 10) || 1));
+    deviceInfoKnown = true;
     buildHeaderFields();
     syncSegmentedUi();
     renderPricingSection();
@@ -18241,6 +18270,7 @@ function applyAssetDraftData(data){
     if(el.type === 'checkbox') el.checked = !!data.allValues[id];
     else el.value = data.allValues[id];
   });
+  if(window.assetSyncDeviceMode) window.assetSyncDeviceMode(state.deviceInfoKnown);
   document.querySelectorAll('#tab-panel-asset input.date-native').forEach(el=>{
     el.dispatchEvent(new Event('change'));
   });
@@ -18908,7 +18938,7 @@ async function addAssetApprovalToList(agreementType, values){
     'REC Issuance Start Date': values[mc.recIssuanceStart],
     'REC Issuance End Date': values[mc.recIssuanceEnd],
     'Scheme Type': values[mc.schemeType],
-    'Capacity (MWac)': values[mc.capacityMwac],
+    [(values[mc.capacityMwac] && !values[mc.deviceOwnerName] && !values[mc.coordinate] && !values[mc.assetAddressLine] && !values[mc.assetCityState]) ? 'Estimated Capacity (MWac)' : 'Capacity (MWac)']: values[mc.capacityMwac],
     'Coordinate': values[mc.coordinate],
     'Asset Address Line': values[mc.assetAddressLine],
     'Asset City, State/Province': values[mc.assetCityState],
