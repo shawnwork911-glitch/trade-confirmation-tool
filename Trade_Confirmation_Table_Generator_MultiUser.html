@@ -23299,7 +23299,7 @@ async function graphFetchAll(path){
   async function writeManifest(keepOwnChecks){
     // Never overwrite Level 3's ticks with an older copy held by this page.
     if(!keepOwnChecks){
-      try{ const live = await readManifestRaw(S.folder, S.store); if(live.checks) S.manifest.checks = live.checks; else delete S.manifest.checks; if(live.events && (!S.manifest.events || live.events.length > S.manifest.events.length)) S.manifest.events = live.events; if(live.docComments && (!S.manifest.docComments || live.docComments.length > S.manifest.docComments.length)) S.manifest.docComments = live.docComments; }catch(err){ console.warn('Could not refresh the checked documents', err); }
+      try{ const live = await readManifestRaw(S.folder, S.store); if(live.checks) S.manifest.checks = live.checks; else delete S.manifest.checks; if(live.events && (!S.manifest.events || live.events.length > S.manifest.events.length)) S.manifest.events = live.events; if(live.docComments && (!S.manifest.docComments || live.docComments.length > S.manifest.docComments.length)) S.manifest.docComments = live.docComments; if(live.remarks && !S.manifest.remarks) S.manifest.remarks = live.remarks; }catch(err){ console.warn('Could not refresh the checked documents', err); }
     }
     S.manifest.assetId = S.assetId;
     S.manifest.details = submissionOf(S.group, S.manifest, S.assetId);   // lets the daily check scan partly uploaded assets
@@ -23367,13 +23367,24 @@ async function graphFetchAll(path){
       return DETAIL_FIELDS.filter(f => g.mc[f[0]] !== undefined && !String(val(g, i, f[0]) || '').trim()).map(f => f[1]);
     }catch(e){ return []; }
   }
-  function missingFor(c, files){
+  /* Two rounds (see the checklist sheet): round 1 = the documents that carry the agreement / device information (yellow), round 2 = the remaining documents (white).
+     A required document may be left empty only with a remark from BD (manifest.remarks), e.g. "not available from the asset owner". */
+  const ROUND2_DOCS = ['Meter Photo', 'Asset Photo (min 2)', 'Owner Declaration Form', 'PPA', 'PPA (if available)', 'SF-02 Additional Details', 'SF-04C form', 'Others'];
+  const remarkOf = (m, uid, cat) => { const r = m && m.remarks && m.remarks[uid] && m.remarks[uid][cat]; return r && String(r.text || '').trim() ? r : null; };
+  function roundGroups(docs, arr){
+    const r1 = arr.filter((x, d) => !ROUND2_DOCS.includes(docs[d])), r2 = arr.filter((x, d) => ROUND2_DOCS.includes(docs[d]));
+    if(!r1.length || !r2.length) return arr.join('');
+    const hd = (c, t, n) => '<div style="display:flex;align-items:center;gap:8px;margin:12px 0 4px;font-weight:700;font-size:13px;"><span style="width:12px;height:12px;border-radius:3px;background:' + c + ';border:1px solid #888;display:inline-block;"></span>' + t + '</div><div class="card-note" style="margin:0 0 4px;">' + n + '</div>';
+    return hd('#f5d90a', 'Round 1 — upload these first', 'They carry the agreement and device information; the Device details below are read from them.') + r1.join('') + hd('#ffffff', 'Round 2 — remaining documents', 'Upload all of them. Optional documents may stay empty; for any other document that is not available, leave it empty and write a remark.') + r2.join('');
+  }
+  function missingFor(c, files, uid, manifest){
     if(!hasCompany(c)) return ['Company name'];
     if(!codeValid(c)) return ['Company shortform and numbering'];
     const docs = checklist(c);
     if(!docs.length) return ['Registry, country and type'];
     if(c.stale && (files || []).length) return ['Confirm the uploaded files still belong to this device'];
-    return docs.filter(d => !OPTIONAL.includes(d) && filesFor(files, d).length < ropsCategoryMinFiles(d));
+    const mf = manifest || (S && S.manifest);
+    return docs.filter(d => !OPTIONAL.includes(d) && filesFor(files, d).length < ropsCategoryMinFiles(d) && !(uid && remarkOf(mf, uid, d)));
   }
   function duplicateCodes(g){
     const seen = {}, dup = [];
@@ -23892,6 +23903,22 @@ function appxOpenEditor(g, assetId, onUse, opts){
       return 'Comment sent to BD for ' + category + (unticked ? '; the Checked tick was removed so BD can change it.' : '.');
     }, { allow: canCheckDocs });
   }
+  async function saveRemark(card, i, d){
+    const c = setupOf(S.group, i), category = checklist(c)[d], uid = card.dataset.uid, code = 'SRE_' + c.short + c.num;
+    const ta = card.querySelector('[data-rmk="' + d + '"]'); const text = ta ? String(ta.value || '').trim() : '';
+    await change(text ? 'Saving remark…' : 'Removing remark…', async () => {
+      const live = await readManifestRaw(S.folder, S.store);
+      const remarks = JSON.parse(JSON.stringify(live.remarks || {}));
+      const at = new Date().toISOString(), by = currentAccount.username;
+      const events = (live.events || []).slice();
+      if(text){ remarks[uid] = remarks[uid] || {}; remarks[uid][category] = { text, at, by }; events.push({ at, by, text: category + ' left empty on ' + code + ' — BD remark: ' + text }); }
+      else if(remarks[uid]){ delete remarks[uid][category]; if(!Object.keys(remarks[uid]).length) delete remarks[uid]; }
+      S.manifest.remarks = remarks; S.manifest.events = events;
+      if(live.docComments) S.manifest.docComments = live.docComments;
+      await writeManifest();
+      return text ? 'Remark saved for ' + category + '. It counts as complete; Level 2 and Level 3 can see the reason.' : 'Remark removed.';
+    });
+  }
   async function toggleCheck(card, d, on){
     const i = Number(card.dataset.i), uid = card.dataset.uid, category = checklist(setupOf(S.group, i))[d];
     await change(on ? 'Saving…' : 'Removing the tick…', async () => {
@@ -23908,7 +23935,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
   }
   function deviceHtml(g, i, editable){
     const uid = uidOf(g, i), c = setupOf(g, i), files = S.files[uid] || [], docs = checklist(c);
-    const miss = missingFor(c, files);
+    const miss = missingFor(c, files, uid);
     const required = docs.filter(d => !OPTIONAL.includes(d));
     const locked = !editable || files.length > 0;
     const dis = locked ? ' disabled' : '';
@@ -23934,16 +23961,21 @@ function appxOpenEditor(g, assetId, onUse, opts){
       html += '<p class="empty-note">Enter the shortform and numbering and choose the type to see the required documents.</p></div>';
       return html;
     }
-    html += '<div class="rops-required-wrap">' + docs.map((category, d) => {
+    html += '<div class="rops-required-wrap">' + roundGroups(docs, docs.map((category, d) => {
       const have = filesFor(files, category), min = ropsCategoryMinFiles(category), max = ropsCategoryMaxFiles(category);
       const optional = OPTIONAL.includes(category);
       const chk = checkOf(S.manifest, uid, category), canTick = canCheckDocs(g) && have.length >= Math.max(1, min);
       const editableCat = editable && !chk;
       const status = have.length >= min ? '<span class="rops-doc-status saved">' + have.length + ' file' + (have.length === 1 ? '' : 's') + '</span>'
         : optional ? '<span class="rops-doc-status">Optional</span>'
+        : remarkOf(S.manifest, uid, category) ? '<span class="rops-doc-status saved">Left empty — remark given</span>'
         : '<span class="rops-doc-status missing">' + (min > 1 ? have.length + ' / ' + min + ' files' : 'Missing') + '</span>';
       const rows = have.length ? have.map(f => '<div class="rops-doc-file"><a href="' + esc(f.webUrl) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a>' +
         (editableCat ? ' <button type="button" class="secondary small-btn" data-remove="' + esc(f.id) + '">Remove</button>' : '') + '</div>').join('') : '<div class="rops-doc-file">No file uploaded</div>';
+      const rmk = remarkOf(S.manifest, uid, category), needRemark = !optional && have.length < min;
+      const rmkHtml = !needRemark ? '' : (editableCat
+        ? '<div style="margin-top:6px;"><textarea data-rmk="' + d + '" rows="2" maxlength="500" style="width:100%;max-width:520px;" placeholder="Not available? Leave this document empty and write the reason here (e.g. not provided by the asset owner).">' + esc(rmk ? rmk.text : '') + '</textarea><div><button type="button" class="secondary small-btn" data-saverk="' + d + '">Save remark</button></div></div>'
+        : (rmk ? '<div style="margin-top:4px;font-size:12px;border-left:3px solid #ed6c02;padding-left:6px;white-space:pre-wrap;"><b>BD remark' + (rmk.by ? ' (' + esc(rmk.by) + ', ' + esc(String(rmk.at || '').slice(0, 10)) + ')' : '') + ':</b> ' + esc(rmk.text) + '</div>' : ''));
       const form = ROPS_DOWNLOAD_FORMS[category];
       const extra = (form ? '<button type="button" class="secondary rops-sample-btn" data-form="' + d + '">' + (form.mime === 'application/pdf' ? 'Download fillable PDF' : 'Download Word form') + '</button>'
           : (ropsGetSampleForContext(category, c) ? '<button type="button" class="secondary rops-sample-btn" data-sample="' + d + '">View sample</button>' : '')) +
@@ -23954,8 +23986,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const tick = canTick ? '<label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;cursor:pointer;" title="Level 3: tick once you have reviewed this document. BD can then no longer change it."><input type="checkbox" data-chk="' + d + '"' + (chk ? ' checked' : '') + '> Checked</label>' : '';
       const cmtBtn = canCheckDocs(g) && have.length ? '<button type="button" class="secondary small-btn" data-cmt="' + d + '" title="Level 3: the document is wrong? Send a comment to BD so BD can correct it.">Comment to BD</button>' : '';
       const chkNote = chk ? '<div style="font-size:11px;color:#1f7a4d;margin-top:4px;">✓ Checked by ' + esc(chk.by || '') + ' on ' + esc(String(chk.at || '').slice(0, 10)) + (editable ? ' · locked' : '') + '</div>' : '';
-      return '<div class="rops-required-row"><div><div class="rops-doc-name">' + esc(category) + extra + '</div>' + rows + '</div><div>' + status + chkNote + commentsHtml(uid, category) + '</div><div class="rops-doc-actions">' + action + cmtBtn + tick + '</div></div>';
-    }).join('') + '</div>' + detailsHtml(g, i, editable) + '</div>';
+      return '<div class="rops-required-row"><div><div class="rops-doc-name">' + esc(category) + extra + '</div>' + rows + rmkHtml + '</div><div>' + status + chkNote + commentsHtml(uid, category) + '</div><div class="rops-doc-actions">' + action + cmtBtn + tick + '</div></div>';
+    })) + '</div>' + detailsHtml(g, i, editable) + '</div>';
     return html;
   }
   /* Results of the daily check. Advisory only. All text comes from a file, so escape it. */
@@ -24148,7 +24180,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     html += appendixHtml(g, status, editable);
     html += g.rows.map((r, i) => deviceHtml(g, i, editable)).join('');
     if(editable){
-      const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]).concat(detailsMissing(g, i).length ? ['check and save Device details (' + detailsMissing(g, i).join(', ') + ')'] : []).concat(openCommentDocs(uidOf(g, i)).length ? ['correct the documents Level 3 commented on (' + openCommentDocs(uidOf(g, i)).join(', ') + ')'] : []) })).filter(x => x.miss.length);
+      const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)], uidOf(g, i)).concat(detailsMissing(g, i).length ? ['check and save Device details (' + detailsMissing(g, i).join(', ') + ')'] : []).concat(openCommentDocs(uidOf(g, i)).length ? ['correct the documents Level 3 commented on (' + openCommentDocs(uidOf(g, i)).join(', ') + ')'] : []) })).filter(x => x.miss.length);
       const dup = duplicateCodes(g);
       const ret = S.manifest && S.manifest.returned;
       const changedSince = ret ? Object.keys(S.files || {}).some(k => (S.files[k] || []).some(f => String(f.lastModifiedDateTime || '') > String(ret.at || ''))) : true;
@@ -25045,7 +25077,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     await change('Checking documents…', async () => {
       const g = S.group, fromStatus = assetGroupStatus(g);
       S.files = await loadFiles(g, S.folder, S.manifest, S.store);
-      const bad = g.rows.some((r, i) => missingFor(setupOf(g, i), S.files[uidOf(g, i)]).length) || duplicateCodes(g).length;
+      const bad = g.rows.some((r, i) => missingFor(setupOf(g, i), S.files[uidOf(g, i)], uidOf(g, i)).length) || duplicateCodes(g).length;
       const dm = g.rows.map((r, i) => detailsMissing(g, i)).findIndex(x => x.length);
       const oc = g.rows.findIndex((r, i) => openCommentDocs(uidOf(g, i)).length);
       if(oc >= 0) throw new Error('Device ' + (oc + 1) + ': correct the documents Level 3 commented on (' + openCommentDocs(uidOf(g, oc)).join(', ') + ') first.');
@@ -25120,7 +25152,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const files = await loadFiles(group, folder, manifest, st);
       return group.rows.every((r, i) => {
         const uid = uidOf(group, i);
-        return !!manifest.devices[uid] && !missingFor(setupFrom(manifest, group, i), files[uid]).length;
+        return !!manifest.devices[uid] && !missingFor(setupFrom(manifest, group, i), files[uid], uid, manifest).length;
       }) && !duplicateCodes(group).length;
     }catch(err){ console.warn('Could not check documents for Level 3', err); return false; }
   };
@@ -25134,7 +25166,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const files = await loadFiles(group, folder, manifest, st);
       const complete = !(manifest.appendix && manifest.appendix.status === 'sent') && group.rows.every((r, i) => {
         const uid = uidOf(group, i);
-        return !!manifest.devices[uid] && !missingFor(setupFrom(manifest, group, i), files[uid]).length;
+        return !!manifest.devices[uid] && !missingFor(setupFrom(manifest, group, i), files[uid], uid, manifest).length;
       });
       // Edit & resend straight to Level 2: refresh what the daily check compares against.
       if(complete) try{
@@ -25385,7 +25417,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(b.id === 'adocs-unsign'){ setSignoff(false); return; }
     const card = b.closest('.adocs-device'); if(!card || busy) return;
     const i = Number(card.dataset.i), c = setupOf(S.group, i), docs = checklist(c);
-    if(b.dataset.cmt !== undefined) commentToBd(card, i, Number(b.dataset.cmt));
+    if(b.dataset.saverk !== undefined) saveRemark(card, i, Number(b.dataset.saverk));
+    else if(b.dataset.cmt !== undefined) commentToBd(card, i, Number(b.dataset.cmt));
     else if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
     else if(b.dataset.link) linkOpen(card);
     else if(b.dataset.use !== undefined) useFound(card, i, Number(b.dataset.use));
