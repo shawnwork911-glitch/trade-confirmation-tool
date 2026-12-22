@@ -2062,10 +2062,15 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
 </div>
 
 <div id="asset-l3-approve-modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(43,42,40,.45);z-index:1100;align-items:center;justify-content:center;padding:16px;">
-  <div style="width:100%;max-width:560px;max-height:calc(100vh - 32px);overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px 24px;display:flex;flex-direction:column;gap:10px;">
+  <div id="asset-l3-approve-modal-card" style="width:100%;max-width:560px;max-height:calc(100vh - 32px);overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px 24px;display:flex;flex-direction:column;gap:10px;">
     <h2 style="margin:0;font-size:16px;">Approve Asset ID <span id="asset-l3-approve-modal-id"></span> — Level 3</h2>
     <p style="margin:0;font-size:13px;color:var(--text-secondary);"><span id="asset-l3-approve-modal-intro">Level 3 approval requires the counterparty's company and bank details below.</span> They are saved to the agreement and the Asset Approval Record List.</p>
-    <div id="asset-l3-approve-modal-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 14px;"></div>
+    <div id="asset-l3-approve-body" style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;">
+      <div style="flex:1 1 420px;min-width:0;display:flex;flex-direction:column;gap:10px;">
+        <div id="asset-l3-approve-modal-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 14px;"></div>
+      </div>
+      <div id="asset-l3-preview" style="display:none;flex:1 1 520px;min-width:0;"></div>
+    </div>
     <div id="asset-l3-approve-modal-error" style="display:none;font-size:12px;color:#8a2d1f;background:#fdecea;border:1px solid #e2a49a;border-radius:6px;padding:8px 10px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
       <button type="button" class="secondary" id="asset-l3-approve-modal-cancel">Cancel</button>
@@ -19912,6 +19917,7 @@ document.getElementById('asset-approve-modal-submit').addEventListener('click', 
 let assetL3ApproveModalId = null;
 let assetL3ApproveModalType = null;
 function openAssetL3ApproveModal(assetId){
+  clearAssetL3Preview();
   assetL3ApproveModalId = assetId;
   document.getElementById('asset-l3-approve-modal-id').textContent = friendlyAssetId(assetId);
   const g = findAssetRowGroupInCache(assetId);
@@ -19933,6 +19939,27 @@ function openAssetL3ApproveModal(assetId){
   if(first) first.focus();
   readAssetL3FromAgreement(assetId, g);
 }
+function showAssetL3Preview(files){
+  const pv = document.getElementById('asset-l3-preview'), card = document.getElementById('asset-l3-approve-modal-card');
+  if(!pv || !files.length) return;
+  pv._urls = files.map(f => f.blobUrl);
+  const opts = files.map((f, i) => '<option value="' + i + '">' + escapeHtml(f.name) + '</option>').join('');
+  pv.innerHTML = '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;"><strong style="font-size:13px;">Signed agreement (preview)</strong>' +
+    (files.length > 1 ? '<select id="asset-l3-preview-sel" style="max-width:260px;">' + opts + '</select>' : '<span style="font-size:12px;color:var(--text-secondary);">' + escapeHtml(files[0].name) + '</span>') +
+    '<a id="asset-l3-preview-open" href="' + files[0].blobUrl + '" target="_blank" rel="noopener" style="font-size:12px;margin-left:auto;">Open in new tab</a></div>' +
+    '<iframe id="asset-l3-preview-frame" src="' + files[0].blobUrl + '" style="width:100%;height:min(68vh,640px);border:1px solid var(--border);border-radius:8px;background:#fff;"></iframe>' +
+    '<p style="margin:6px 0 0;font-size:11px;color:var(--text-secondary);">Use the viewer\'s search (Ctrl+F) to find a value in the agreement.</p>';
+  pv.style.display = 'block';
+  if(card) card.style.maxWidth = '1240px';
+  const sel = document.getElementById('asset-l3-preview-sel');
+  if(sel) sel.addEventListener('change', () => { const f = files[Number(sel.value)]; document.getElementById('asset-l3-preview-frame').src = f.blobUrl; document.getElementById('asset-l3-preview-open').href = f.blobUrl; });
+}
+function clearAssetL3Preview(){
+  const pv = document.getElementById('asset-l3-preview'), card = document.getElementById('asset-l3-approve-modal-card');
+  if(pv){ (pv._urls || []).forEach(u => { try{ URL.revokeObjectURL(u); }catch(_){} }); pv._urls = null; pv.innerHTML = ''; pv.style.display = 'none'; }
+  if(card) card.style.maxWidth = '560px';
+  const n = document.getElementById('asset-l3-read-note'); if(n) n.remove();
+}
 function assetL3ReadNote(text, color){
   const box = document.getElementById('asset-l3-approve-modal-fields');
   let n = document.getElementById('asset-l3-read-note');
@@ -19944,7 +19971,8 @@ async function readAssetL3FromAgreement(assetId, g){
   assetL3ReadNote('Reading the signed agreement…');
   let res;
   try{ res = await window.adocsReadAgreementL3(g); }catch(err){ console.warn(err); if(assetL3ApproveModalId === assetId) assetL3ReadNote('Could not read the signed agreement. Please type the details.', '#8a2d1f'); return; }
-  if(assetL3ApproveModalId !== assetId) return;
+  if(assetL3ApproveModalId !== assetId){ (res.files || []).forEach(f => URL.revokeObjectURL(f.blobUrl)); return; }
+  showAssetL3Preview(res.files || []);
   if(res.msg){ assetL3ReadNote(res.msg, '#8a6d1f'); return; }
   const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   let filled = 0, differ = 0, same = 0;
@@ -19970,6 +19998,7 @@ async function readAssetL3FromAgreement(assetId, g){
   assetL3ReadNote(total ? ('Read from the signed agreement: ' + filled + ' filled in' + (differ ? ', ' + differ + ' differ from what is entered' : '') + (same ? ', ' + same + ' match' : '') + '. Please check every value before approving.') : 'Nothing could be found in the signed agreement for these boxes. Please type the details.', total ? (differ ? '#b3560f' : '#1f7a4d') : '#8a6d1f');
 }
 function closeAssetL3ApproveModal(){
+  clearAssetL3Preview();
   document.getElementById('asset-l3-approve-modal-overlay').style.display = 'none';
   assetL3ApproveModalId = null;
 }
@@ -23985,12 +24014,14 @@ function appxOpenEditor(g, assetId, onUse, opts){
     return out;
   }
 
-  async function pdfTextFromUrl(url, maxPages){
+  async function pdfTextFromUrl(url, maxPages, keep){
     const token = await getAccessToken(GRAPH_SCOPES);
     const enc = 'u!' + btoa(unescape(encodeURIComponent(url))).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
     const res = await fetch('https://graph.microsoft.com/v1.0/shares/' + enc + '/driveItem/content', { headers:{ Authorization:'Bearer ' + token } });
     if(!res.ok) throw new Error('Graph ' + res.status);
-    const lib = await pdfLib(), doc = await lib.getDocument({ data: new Uint8Array(await res.arrayBuffer()) }).promise;
+    const buf = await res.arrayBuffer();
+    if(keep) keep.push(buf.slice(0));
+    const lib = await pdfLib(), doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise;
     let out = '';
     for(let n = 1; n <= Math.min(doc.numPages, maxPages); n++){
       const tc = await (await doc.getPage(n)).getTextContent(); let y = null, line = '';
@@ -24008,12 +24039,14 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(!urls.length) return { found:{}, msg:'No signed agreement is attached yet, so nothing could be read.' };
     const pdfs = urls.map((u, i) => ({ u, n: names[i] || '' })).filter(x => /\.pdf(\?|$)/i.test(x.n) || /\.pdf(\?|$)/i.test(x.u));
     if(!pdfs.length) return { found:{}, msg:'The signed agreement is not a PDF, so it could not be read automatically. Please type the details.' };
-    let all = '', failed = 0;
+    let all = '', failed = 0; const files = [];
     for(const f of pdfs){
-      try{ all += '\n' + await pdfTextFromUrl(f.u, 60); }catch(err){ failed++; console.warn('Could not read the agreement', err); }
+      const keep = [];
+      try{ all += '\n' + await pdfTextFromUrl(f.u, 60, keep); }catch(err){ failed++; console.warn('Could not read the agreement', err); }
+      if(keep.length) files.push({ name: f.n || 'Agreement.pdf', webUrl: f.u, blobUrl: URL.createObjectURL(new Blob([keep[0]], { type:'application/pdf' })) });
     }
-    if(all.replace(/\s+/g, '').length < 80) return { found:{}, msg: failed ? 'The signed agreement could not be opened, so nothing was read. Please type the details.' : 'The signed agreement has no readable text (it looks scanned), so nothing was read. Please type the details.' };
-    return { found: findL3Details(all), msg:'' };
+    if(all.replace(/\s+/g, '').length < 80) return { found:{}, files, msg: failed ? 'The signed agreement could not be opened, so nothing was read. Please type the details.' : 'The signed agreement has no readable text (it looks scanned), so nothing was read. Please type the details.' };
+    return { found: findL3Details(all), files, msg:'' };
   };
   let reading = false;
   async function readDocs(i, quiet){
