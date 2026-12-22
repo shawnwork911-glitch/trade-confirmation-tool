@@ -1412,6 +1412,7 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
     <button type="button" id="tab-btn-sf02" data-tab="sf02review" style="display:none;"><span class="ico">&#9998;</span>SF-02 Form Review</button>
     <div class="grp">Admin</div>
     <button type="button" id="tab-btn-redemption" data-tab="redemption"><span class="ico">&#8645;</span>Redemption Form</button>
+    <button type="button" id="tab-btn-agrtemplate" data-tab="agrtemplate"><span class="ico">&#9783;</span>Agreement Template</button>
     <button type="button" id="tab-btn-usermgmt" data-tab="usermgmt" style="display:none;"><span class="ico">&#9786;</span>User Management</button>
   </div>
 
@@ -1920,6 +1921,21 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
   </div>
 
   </div><!-- /tab-panel-redemption -->
+
+  <div id="tab-panel-agrtemplate" class="tab-panel" style="display:none;">
+  <div class="card">
+    <div class="card-title-row">
+      <p class="card-title">Agreement Template</p>
+      <button type="button" class="secondary" id="agrtpl-refresh-btn" title="Reload the list from SharePoint">&#8635; Refresh</button>
+    </div>
+    <p style="font-size:12px;color:var(--text-secondary);margin:0 0 10px;">The latest agreement templates, read live from the Mid Office / AGREEMENT folder on SharePoint. Click Download to save a copy.</p>
+    <div id="agrtpl-subtabs" style="display:flex;gap:6px;margin-bottom:10px;">
+      <button type="button" class="secondary agrtpl-sub active" data-country="MY">MY</button>
+      <button type="button" class="secondary agrtpl-sub" data-country="SG">SG</button>
+    </div>
+    <div id="agrtpl-list"><p style="font-size:13px;color:var(--text-secondary);">Loading&hellip;</p></div>
+  </div>
+  </div><!-- /tab-panel-agrtemplate -->
 
   <div id="tab-panel-usermgmt" class="tab-panel" style="display:none;">
   <div class="card" id="user-mgmt-card">
@@ -3021,8 +3037,9 @@ function setActiveTab(tab){
   const isUserMgmt = tab === 'usermgmt';
   const isDealId = tab === 'dealid';
   const isRedemption = tab === 'redemption';
+  const isAgrTpl = tab === 'agrtemplate';
   const isAsset = tab === 'asset';
-  const isConfirmations = !isProductForm && !isAnalysis && !isUserMgmt && !isDealId && !isRedemption && !isAsset;
+  const isConfirmations = !isProductForm && !isAnalysis && !isUserMgmt && !isDealId && !isRedemption && !isAsset && !isAgrTpl;
 
   if(isProductForm && typeof switchProductMode === 'function'){
     switchProductMode(isCarbonCredit ? 'carboncredit' : 'standard');
@@ -3036,6 +3053,8 @@ function setActiveTab(tab){
   document.getElementById('tab-panel-analysis').style.display = isAnalysis ? 'flex' : 'none';
   document.getElementById('tab-panel-usermgmt').style.display = isUserMgmt ? 'flex' : 'none';
   document.getElementById('tab-panel-redemption').style.display = isRedemption ? 'flex' : 'none';
+  const agrTplPanel = document.getElementById('tab-panel-agrtemplate'); if(agrTplPanel) agrTplPanel.style.display = isAgrTpl ? 'flex' : 'none';
+  const agrTplBtn = document.getElementById('tab-btn-agrtemplate'); if(agrTplBtn) agrTplBtn.classList.toggle('active', isAgrTpl);
   const dealIdPanel = document.getElementById('tab-panel-dealid');
   if(dealIdPanel) dealIdPanel.style.display = isDealId ? 'flex' : 'none';
   document.getElementById('tab-btn-form').classList.toggle('active', isForm);
@@ -3059,6 +3078,7 @@ function setActiveTab(tab){
   if(isUserMgmt) renderUserMgmtList();
   if(isDealId) renderDealIdSettings();
   if(isRedemption) renderRedemptionTab();
+  if(isAgrTpl && typeof renderAgrTemplateTab === 'function') renderAgrTemplateTab();
   currentTab = tab;
   if(isAsset && window.adocsOnTabShown) window.adocsOnTabShown();
   if(window.adocsSyncNav) window.adocsSyncNav(tab);
@@ -3070,6 +3090,7 @@ document.getElementById('tab-btn-confirmations').addEventListener('click', ()=>{
 document.getElementById('tab-btn-analysis').addEventListener('click', ()=> setActiveTab('analysis'));
 document.getElementById('tab-btn-usermgmt').addEventListener('click', ()=> setActiveTab('usermgmt'));
 document.getElementById('tab-btn-redemption').addEventListener('click', ()=> setActiveTab('redemption'));
+document.getElementById('tab-btn-agrtemplate').addEventListener('click', ()=> setActiveTab('agrtemplate'));
 const dealIdTabButton = document.getElementById('tab-btn-dealid');
 if(dealIdTabButton) dealIdTabButton.addEventListener('click', ()=> setActiveTab('dealid'));
 
@@ -21207,6 +21228,84 @@ function paintRedemptionList(items){
 }
 
 document.getElementById('redemption-refresh-btn').addEventListener('click', ()=> renderRedemptionTab(true));
+
+/* ---- Agreement Template tab: the latest templates, read live from Operations > Mid Office > AGREEMENT ---- */
+const AGRTPL_LIBRARY_NAME = 'Mid Office';
+const AGRTPL_FOLDER_PATH = 'AGREEMENT';
+const AGRTPL_DRIVE_FALLBACK = 'b!IV7fojEoU0ylxJsmFpq1wy7RlQWpaW5AjKTgPpSm-hFYOxl5UXD4SY_dp4D0PYnT';
+const AGRTPL_TYPES = { AMAM: 'Outright Purchase', AMAR: 'Self Manage', MSPA: 'Single Trade' };
+let agrTplDriveId = null, agrTplCache = null, agrTplCountry = 'MY';
+async function getAgrTplDriveId(){
+  if(agrTplDriveId) return agrTplDriveId;
+  try{
+    const d = await graphFetch('/sites/' + siteId + '/drives?$select=id,name&$top=100');
+    const hit = ((d && d.value) || []).find(x => String(x.name || '').toLowerCase() === AGRTPL_LIBRARY_NAME.toLowerCase());
+    if(hit){ agrTplDriveId = hit.id; return agrTplDriveId; }
+  }catch(err){ console.warn('Could not list the site libraries', err); }
+  agrTplDriveId = AGRTPL_DRIVE_FALLBACK;
+  return agrTplDriveId;
+}
+function agrTplInfo(name){
+  const m = /^Saxon(MY|SG)_(AMAM|AMAR|MSPA)(_AO)?_TEMPLATE\.docx$/i.exec(name) || /^Saxon(MY|SG)_(AMAM|AMAR|MSPA)(_AO)?_Template\.docx$/i.exec(name);
+  if(!m) return null;
+  const code = m[2].toUpperCase(), ao = !!m[3];
+  return { country: m[1].toUpperCase(), code, ao, label: AGRTPL_TYPES[code] + (ao ? ' (AO)' : '') + ' — ' + code + (ao ? ' AO' : '') };
+}
+async function renderAgrTemplateTab(forceReload){
+  const container = document.getElementById('agrtpl-list');
+  if(!container) return;
+  if(!siteId){ container.innerHTML = '<p style="font-size:13px;color:var(--text-secondary);">Still connecting to SharePoint&hellip; try again in a moment.</p>'; return; }
+  if(agrTplCache && !forceReload){ paintAgrTemplateList(); return; }
+  container.innerHTML = '<p style="font-size:13px;color:var(--text-secondary);">Loading&hellip;</p>';
+  try{
+    const dId = await getAgrTplDriveId();
+    const data = await graphFetch('/drives/' + dId + '/root:/' + AGRTPL_FOLDER_PATH.split('/').map(encodeURIComponent).join('/') + ':/children?$select=id,name,size,webUrl,file,lastModifiedDateTime,@microsoft.graph.downloadUrl&$top=200');
+    agrTplCache = ((data && data.value) || []).filter(it => it.file && agrTplInfo(it.name)).map(it => Object.assign({ info: agrTplInfo(it.name), driveId: dId }, it));
+    paintAgrTemplateList();
+  }catch(err){
+    container.innerHTML = '<div style="display:block;background:#fdecea;border:1px solid #e2a49a;color:#8a2d1f;border-radius:var(--radius);padding:14px 18px;font-size:13px;line-height:1.5;">Could not load the agreement templates: ' + escapeHtml(err && err.message ? err.message : String(err)) + '. Make sure you have access to the "Mid Office" library (AGREEMENT folder) in the Operations SharePoint site, then hit Refresh.</div>';
+  }
+}
+function paintAgrTemplateList(){
+  const container = document.getElementById('agrtpl-list');
+  document.querySelectorAll('#agrtpl-subtabs .agrtpl-sub').forEach(b => b.classList.toggle('active', b.dataset.country === agrTplCountry));
+  const order = { AMAM:0, AMAR:1, MSPA:2 };
+  const items = (agrTplCache || []).filter(it => it.info.country === agrTplCountry).sort((a, b) => (order[a.info.code] - order[b.info.code]) || (Number(a.info.ao) - Number(b.info.ao)));
+  if(!items.length){ container.innerHTML = '<p style="font-size:13px;color:var(--text-secondary);">No ' + agrTplCountry + ' agreement templates found in the AGREEMENT folder.</p>'; return; }
+  container.innerHTML = '';
+  const list = document.createElement('div'); list.className = 'redemption-list';
+  items.forEach(it => {
+    const row = document.createElement('div'); row.className = 'redemption-row';
+    const label = document.createElement('span'); label.className = 'redemption-name'; label.textContent = it.info.label;
+    const fileName = document.createElement('span'); fileName.className = 'redemption-file'; fileName.textContent = it.name;
+    const size = document.createElement('span'); size.className = 'redemption-size';
+    size.textContent = formatFileSize(it.size) + (it.lastModifiedDateTime ? ' · updated ' + String(it.lastModifiedDateTime).slice(0, 10) : '');
+    const link = document.createElement('a'); link.className = 'secondary redemption-download-btn'; link.textContent = '⬇ Download'; link.href = '#';
+    link.addEventListener('click', async e => {
+      e.preventDefault();
+      const url = it['@microsoft.graph.downloadUrl'];
+      if(url){ const a = document.createElement('a'); a.href = url; a.download = it.name; document.body.appendChild(a); a.click(); a.remove(); return; }
+      try{
+        link.textContent = 'Downloading…';
+        const token = await getAccessToken(GRAPH_SCOPES);
+        const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + it.driveId + '/items/' + it.id + '/content', { headers:{ Authorization:'Bearer ' + token } });
+        if(!res.ok) throw new Error('Graph ' + res.status);
+        const blobUrl = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a'); a.href = blobUrl; a.download = it.name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+      }catch(err){ alert('Could not download: ' + err.message); window.open(it.webUrl, '_blank', 'noopener'); }
+      finally{ link.textContent = '⬇ Download'; }
+    });
+    row.append(label, fileName, size, link);
+    list.appendChild(row);
+  });
+  container.appendChild(list);
+}
+document.getElementById('agrtpl-refresh-btn').addEventListener('click', () => renderAgrTemplateTab(true));
+document.getElementById('agrtpl-subtabs').addEventListener('click', e => {
+  const b = e.target.closest('.agrtpl-sub'); if(!b) return;
+  agrTplCountry = b.dataset.country; paintAgrTemplateList();
+});
 </script>
 <script>
 /* Desk shell helpers (visual only): avatar initial + close account menu */
@@ -23013,7 +23112,7 @@ async function graphFetchAll(path){
   const esc = ropsEsc;
   const MANIFEST = '_asset_docs.json';
   const CHECK = '_doc_check.json';   // written by the daily scheduled document check
-  const OPTIONAL = ['Others', 'PPA (if available)'];
+  const OPTIONAL = ['Others', 'PPA', 'PPA (if available)'];
   const MAX_BYTES = 100 * 1024 * 1024;
   const SIMPLE_BYTES = 4 * 1024 * 1024;
   const CHUNK = 10 * 1024 * 1024;
@@ -23226,6 +23325,15 @@ async function graphFetchAll(path){
     return ropsIsAssetPhotoCategory(category) ? hits.filter(f => ropsAssetPhotoFileIsValid(f.name)) : hits;
   }
   /* What still blocks Level 2 for one device (empty list = complete). */
+  /* Device details are compulsory once a document that carries them (ST Licence, SLD, PPA, ...) has been uploaded: BD must check and save every value. */
+  function detailsMissing(g, i){
+    try{
+      const c = setupOf(g, i), files = (S.files && S.files[uidOf(g, i)]) || [];
+      const srcDocs = ['NEM Cert','FiAH Cert','ST License','SLD','SP Approval','CoC','CoPV','Approval Letter','Owner Declaration Form','PPA','PPA (if available)','Sample Metering Evidence','Meter Photo','Asset Photo (min 2)'];
+      if(!codeValid(c) || !srcDocs.some(d => filesFor(files, d).length)) return [];
+      return DETAIL_FIELDS.filter(f => g.mc[f[0]] !== undefined && !String(val(g, i, f[0]) || '').trim()).map(f => f[1]);
+    }catch(e){ return []; }
+  }
   function missingFor(c, files){
     if(!hasCompany(c)) return ['Company name'];
     if(!codeValid(c)) return ['Company shortform and numbering'];
@@ -23920,7 +24028,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     html += appendixHtml(g, status, editable);
     html += g.rows.map((r, i) => deviceHtml(g, i, editable)).join('');
     if(editable){
-      const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]) })).filter(x => x.miss.length);
+      const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]).concat(detailsMissing(g, i).length ? ['check and save Device details (' + detailsMissing(g, i).join(', ') + ')'] : []) })).filter(x => x.miss.length);
       const dup = duplicateCodes(g);
       const ret = S.manifest && S.manifest.returned;
       const changedSince = ret ? Object.keys(S.files || {}).some(k => (S.files[k] || []).some(f => String(f.lastModifiedDateTime || '') > String(ret.at || ''))) : true;
@@ -24167,6 +24275,17 @@ function appxOpenEditor(g, assetId, onUse, opts){
     return { found: findL3Details(all), files, msg:'' };
   };
   let reading = false;
+  /* Compare a value already in the HTML (e.g. typed by BD at the front for Level 1) with what the uploaded document says. Loose on purpose: only clear differences are flagged. */
+  function detailDiffers(k, kind, cur, doc){
+    const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const a = String(cur || '').trim(), b = String(doc || '').trim();
+    if(!a || !b) return false;
+    if(kind === 'date') return a.slice(0, 10) !== b.slice(0, 10);
+    if(k === 'capacityMwac'){ const x = parseFloat(a), y = parseFloat(b); return isFinite(x) && isFinite(y) && Math.abs(x - y) > Math.max(0.0005, y * 0.01); }
+    if(k === 'coordinate'){ const p = t => String(t).split(/\s*,\s*/).map(parseFloat); const x = p(a), y = p(b); return x.length >= 2 && y.length >= 2 && (Math.abs(x[0] - y[0]) > 0.01 || Math.abs(x[1] - y[1]) > 0.01); }
+    const x = norm(a), y = norm(b);
+    return !(x === y || x.includes(y) || y.includes(x));
+  }
   async function readDocs(i, quiet){
     if(!S || reading) return;
     const state = S, g = state.group, uid = uidOf(g, i), c = setupOf(g, i), files = state.files[uid] || [];
@@ -24196,19 +24315,23 @@ function appxOpenEditor(g, assetId, onUse, opts){
     }finally{ reading = false; $('adocs-body').classList.remove('busy'); }
     if(S !== state) return;
     state.sugg = state.sugg || {}; state.sugg[uid] = {};
-    let filled = 0;
+    state.diff = state.diff || {}; state.diff[uid] = {};
+    let filled = 0, differs = 0;
     DETAIL_FIELDS.forEach(([k, , kind]) => {
       if(!found[k]) return;
       const raw = val(g, i, k), cur = kind === 'date' ? toDateInputValue(raw) : raw;
-      if(cur || raw) return;
+      if(cur || raw){
+        if(detailDiffers(k, kind, cur || raw, found[k].v)){ state.diff[uid][k] = { v: found[k].v, src: found[k].src }; differs++; }
+        return;
+      }
       state.sugg[uid][k] = { v: found[k].v, src: found[k].src, note: found[k].note }; filled++;
     });
     render();
-    ropsShowStatus('adocs-status', (readN ? 'Read ' + readN + ' document(s) and filled ' + filled + ' empty detail(s). Check them in "Device details", then press Save.' : 'No readable text found.') + (blank.length ? ' ' + blank.length + ' file(s) are scans or images with no text, so they could not be read: ' + blank.join(', ') + '.' : ''), readN > 0 && !(blank.length && !filled));
+    ropsShowStatus('adocs-status', (readN ? 'Read ' + readN + ' document(s) and filled ' + filled + ' empty detail(s)' + (differs ? '; ' + differs + ' entered value(s) differ from the documents (marked ⚠)' : '') + '. Check them in "Device details", then press Save.' : 'No readable text found.') + (blank.length ? ' ' + blank.length + ' file(s) are scans or images with no text, so they could not be read: ' + blank.join(', ') + '.' : ''), readN > 0 && !(blank.length && !filled));
   }
   function detailsHtml(g, i, editable){
     const c = setupOf(g, i); if(!codeValid(c) || !checklist(c).length) return '';
-    const uid = uidOf(g, i), sg = (S.sugg && S.sugg[uid]) || {}, dr = (S.draft && S.draft[uid]) || {};
+    const uid = uidOf(g, i), sg = (S.sugg && S.sugg[uid]) || {}, dr = (S.draft && S.draft[uid]) || {}, df = (S.diff && S.diff[uid]) || {};
     let auto = 0;
     const cells = DETAIL_FIELDS.map(([k, label, kind]) => {
       const raw = val(g, i, k), isDate = kind === 'date', cur = isDate ? toDateInputValue(raw) : raw;
@@ -24220,10 +24343,10 @@ function appxOpenEditor(g, assetId, onUse, opts){
       let inp;
       if(kind === 'select') inp = '<select data-dk="' + k + '"' + dis + '>' + [''].concat(DETAIL_SCHEMES.indexOf(v) < 0 && v ? [v] : [], DETAIL_SCHEMES).map(o => opt(o, o || 'Select…', v)).join('') + '</select>';
       else inp = '<input type="' + (isDate ? 'date' : 'text') + '" data-dk="' + k + '" value="' + esc(v) + '"' + (k === 'coordinate' ? ' placeholder="e.g. 1.352083, 103.819836"' : '') + dis + '>';
-      return '<div><label>' + label + '</label>' + inp + (s && !has ? '<span class="adocs-from">Read from ' + esc(s.src) + (s.note ? ' · ' + esc(s.note) : '') + '</span>' : '') + '</div>';
+      return '<div><label>' + label + '</label>' + inp + (s && !has ? '<span class="adocs-from">Read from ' + esc(s.src) + (s.note ? ' · ' + esc(s.note) : '') + '</span>' : '') + (df[k] && String(v) !== String(df[k].v) ? '<span class="adocs-from" style="color:#b26a00;">⚠ Differs from ' + esc(df[k].src) + ': ' + esc(df[k].v) + (editable ? ' <button type="button" class="secondary small-btn" data-usediff="' + k + '">Use this</button>' : '') + '</span>' : '') + '</div>';
     }).join('');
-    return '<div class="adocs-details"><p class="card-title" style="margin:0 0 4px;font-size:14px;">Device details (optional)</p>' +
-      '<p class="rops-note" style="margin:0 0 8px;">Empty boxes are filled from the uploaded PDFs when the text can be read. Check every value against the documents' + (editable ? ', then press Save. Nothing is saved until you do.' : '.') + (auto ? ' <b>' + auto + ' value(s) were read from the documents and are not saved yet.</b>' : '') + '</p>' +
+    return '<div class="adocs-details"><p class="card-title" style="margin:0 0 4px;font-size:14px;">Device details (required)</p>' +
+      '<p class="rops-note" style="margin:0 0 8px;">Empty boxes are filled from the uploaded PDFs when the text can be read. Check every value against the documents' + (editable ? ', fill any that are empty, then press Save. All values are required before you can submit; nothing is saved until you press Save.' : '.') + (auto ? ' <b>' + auto + ' value(s) were read from the documents and are not saved yet.</b>' : '') + '</p>' +
       '<div class="grid">' + cells + '</div>' +
       (editable ? '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;"><button type="button" class="secondary small-btn" data-read="1">Read from documents</button><button type="button" class="small-btn" data-savedetails="1">Save details</button></div>' : '') + '</div>';
   }
@@ -24260,6 +24383,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       await writeManifest();
       if(S.draft) delete S.draft[uid];
       if(S.sugg) delete S.sugg[uid];
+      if(S.diff) delete S.diff[uid];
       return 'Saved ' + names.length + ' detail(s): ' + names.join(', ') + '. They are part of what Level 2 and Level 3 see.';
     });
   }
@@ -24305,7 +24429,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       catch(err){ console.warn('SF-02 review item not created', err); return 'Uploaded, but the SF-02 review request could not be saved: ' + err.message; }
       return 'Uploaded ' + items.length + ' file(s).';
     });
-    if(S === state0 && READ_ORDER.indexOf(category) >= 0 && picked.some(f => /\.pdf$/i.test(f.name)) && DETAIL_FIELDS.some(([k, , kind]) => { const raw = val(S.group, i, k); return !raw; })) readDocs(i, true).catch(err => console.warn('Could not read the documents', err));
+    if(S === state0 && READ_ORDER.indexOf(category) >= 0 && picked.some(f => /\.pdf$/i.test(f.name))) readDocs(i, true).catch(err => console.warn('Could not read the documents', err));
   }
   async function removeFile(card, itemId){
     const item = (S.files[card.dataset.uid] || []).find(f => f.id === itemId);
@@ -24677,6 +24801,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const g = S.group, fromStatus = assetGroupStatus(g);
       S.files = await loadFiles(g, S.folder, S.manifest, S.store);
       const bad = g.rows.some((r, i) => missingFor(setupOf(g, i), S.files[uidOf(g, i)]).length) || duplicateCodes(g).length;
+      const dm = g.rows.map((r, i) => detailsMissing(g, i)).findIndex(x => x.length);
+      if(dm >= 0) throw new Error('Device ' + (dm + 1) + ': check and save the Device details first (' + detailsMissing(g, dm).join(', ') + ').');
       if(bad) throw new Error('Some required documents are still missing.');
       if(S.manifest.appendix && S.manifest.appendix.status === 'sent') throw new Error('Upload the signed asset appendix first.');
       S.manifest.details = submissionOf(g, S.manifest, S.assetId);
@@ -24999,6 +25125,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
     else if(b.dataset.link) linkOpen(card);
     else if(b.dataset.use !== undefined) useFound(card, i, Number(b.dataset.use));
+    else if(b.dataset.usediff){ const uid2 = card.dataset.uid, k2 = b.dataset.usediff, d2 = S.diff && S.diff[uid2] && S.diff[uid2][k2]; if(d2){ S.draft = S.draft || {}; (S.draft[uid2] = S.draft[uid2] || {})[k2] = d2.v; render(); } }
     else if(b.dataset.read) readDocs(i);
     else if(b.dataset.savedetails) saveDetails(card);
     else if(b.dataset.confirm) change('Saving…', async () => { c.stale = false; storeSetup(S.group, i, c); await writeManifest(); });
