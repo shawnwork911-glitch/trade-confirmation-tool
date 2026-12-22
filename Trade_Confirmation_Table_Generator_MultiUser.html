@@ -19931,6 +19931,43 @@ function openAssetL3ApproveModal(assetId){
   document.getElementById('asset-l3-approve-modal-overlay').style.display = 'flex';
   const first = document.getElementById('asset-l3-f-' + ASSET_L3_FIELDS[0].key);
   if(first) first.focus();
+  readAssetL3FromAgreement(assetId, g);
+}
+function assetL3ReadNote(text, color){
+  const box = document.getElementById('asset-l3-approve-modal-fields');
+  let n = document.getElementById('asset-l3-read-note');
+  if(!n){ n = document.createElement('div'); n.id = 'asset-l3-read-note'; n.style.cssText = 'font-size:12px;margin:0 0 8px;'; box.parentNode.insertBefore(n, box); }
+  n.style.color = color || 'var(--text-secondary)'; n.textContent = text;
+}
+async function readAssetL3FromAgreement(assetId, g){
+  if(!g || typeof window.adocsReadAgreementL3 !== 'function') return;
+  assetL3ReadNote('Reading the signed agreement…');
+  let res;
+  try{ res = await window.adocsReadAgreementL3(g); }catch(err){ console.warn(err); if(assetL3ApproveModalId === assetId) assetL3ReadNote('Could not read the signed agreement. Please type the details.', '#8a2d1f'); return; }
+  if(assetL3ApproveModalId !== assetId) return;
+  if(res.msg){ assetL3ReadNote(res.msg, '#8a6d1f'); return; }
+  const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  let filled = 0, differ = 0, same = 0;
+  assetL3FieldsFor(assetL3ApproveModalType).forEach(f => {
+    const el = document.getElementById('asset-l3-f-' + f.key), sug = res.found[f.key];
+    if(!el) return;
+    const old = el.parentNode.querySelector('.asset-l3-hint'); if(old) old.remove();
+    if(!sug) return;
+    const hint = document.createElement('div'); hint.className = 'asset-l3-hint'; hint.style.cssText = 'font-size:11px;margin-top:3px;';
+    const cur = String(el.value || '').trim();
+    if(!cur){ el.value = sug; filled++; hint.style.color = '#1f7a4d'; hint.textContent = 'Read from the agreement — please check.'; }
+    else if(norm(cur) === norm(sug)){ same++; hint.style.color = '#1f7a4d'; hint.textContent = 'Matches the agreement.'; }
+    else{
+      differ++; hint.style.color = '#b3560f';
+      hint.innerHTML = '⚠ Differs from the agreement: <strong>' + escapeHtml(sug) + '</strong> ';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'secondary'; b.style.cssText = 'padding:1px 8px;font-size:11px;margin-left:4px;'; b.textContent = 'Use this';
+      b.addEventListener('click', () => { el.value = sug; hint.style.color = '#1f7a4d'; hint.textContent = 'Now matches the agreement.'; });
+      hint.appendChild(b);
+    }
+    el.parentNode.appendChild(hint);
+  });
+  const total = filled + differ + same;
+  assetL3ReadNote(total ? ('Read from the signed agreement: ' + filled + ' filled in' + (differ ? ', ' + differ + ' differ from what is entered' : '') + (same ? ', ' + same + ' match' : '') + '. Please check every value before approving.') : 'Nothing could be found in the signed agreement for these boxes. Please type the details.', total ? (differ ? '#b3560f' : '#1f7a4d') : '#8a6d1f');
 }
 function closeAssetL3ApproveModal(){
   document.getElementById('asset-l3-approve-modal-overlay').style.display = 'none';
@@ -23902,6 +23939,82 @@ function appxOpenEditor(g, assetId, onUse, opts){
     try{ doc.destroy(); }catch(e){}
     return out;
   }
+  /* ---- Level 3 details read from the signed agreement (Registration Number, Finance Email, Bank, Account, Swift, Address) ----
+     Digital PDFs only. Anything that looks like it belongs to Saxon itself is skipped. Level 3 checks every value. */
+  function l3Candidates(text, re, grp){
+    const out = []; let m; re.lastIndex = 0;
+    while((m = re.exec(text))){
+      const before = text.slice(Math.max(0, m.index - 160), m.index);
+      out.push({ v: String(m[grp || 1] || '').trim(), pos: m.index, saxon: /saxon\s+renew[^\n]*$/i.test(before) && !/\b(and|between)\b[^\n]*$/i.test(before.replace(/saxon\s+renew[^\n]*$/i, '')) && false });
+      if(m.index === re.lastIndex) re.lastIndex++;
+    }
+    return out;
+  }
+  function l3Pick(c){ const ok = c.filter(x => x.v && !x.saxon); return ok.length ? ok[0].v : ''; }
+  function findL3Details(text){
+    const t = String(text || '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ');
+    const out = {};
+    const sw = l3Candidates(t, /\b(?:swift|bic)(?:\s*\/?\s*(?:bic|swift))?(?:\s*code)?\s*[:\-–]?\s*\n?\s*([A-Za-z]{4}[A-Za-z]{2}[A-Za-z0-9]{2}(?:[A-Za-z0-9]{3})?)\b/gi).filter(x => x.v === x.v.toUpperCase());
+    const swv = l3Pick(sw); if(swv) out.swiftCode = swv;
+    const bn = l3Candidates(t, /bank\s*name\s*[:\-–]?\s*([^\n]{3,80})/gi).map(x => Object.assign(x, { v: x.v.replace(/\s{2,}.*/, '').replace(/\s*(account|swift|branch).*$/i, '').trim() }));
+    const bnv = l3Pick(bn); if(bnv) out.bankName = bnv;
+    const ac = l3Candidates(t, /(?:bank\s*)?account\s*(?:no\.?|number|#)\s*[:\-–]?\s*([0-9][0-9 \-]{5,28}[0-9])/gi);
+    const acv = l3Pick(ac); if(acv) out.bankAccountNumber = acv.replace(/\s+/g, ' ').trim();
+    const em = [];
+    const reE = /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g; let m;
+    while((m = reE.exec(t))){
+      const ctx = t.slice(Math.max(0, m.index - 80), m.index + m[0].length + 10);
+      if(/saxonrenew/i.test(m[0])) continue;
+      if(/(finance|account|billing|invoice|payment)/i.test(ctx)) em.push(m[0]);
+    }
+    if(em.length) out.financeEmail = em[0];
+    // Registration number: the counterparty's (the first one after "and"/second party), so skip the one directly tied to Saxon
+    const rgAll = l3Candidates(t, /(?:company|registration|reg\.?|business)\s*(?:registration\s*)?(?:no\.?|number|#)\s*[:\-–]?\s*\(?([0-9A-Z][0-9A-Z\-\/ ]{4,30}[0-9A-Z])\)?/gi)
+      .map(x => Object.assign(x, { v: x.v.replace(/\s{2,}.*/, '').replace(/\s+(of|and|having|whose|with|a|an|the)\b.*$/i, '').trim() }))
+      .filter(x => /[0-9]{4}/.test(x.v));
+    const notSaxon = rgAll.filter(x => !/saxon/i.test(t.slice(Math.max(0, x.pos - 140), x.pos).split(/\band\b|\bbetween\b/i).pop()));
+    const rgv = (notSaxon[0] || null); if(rgv) out.regNumber = rgv.v;
+    const adRe = lab => new RegExp('(?:' + lab + ')\\s*(?:is|at|of)?\\s*[:\\-–]?\\s*([^\\n]{6,}(?:\\n[^\\n]{3,}){0,2})', 'gi');
+    const adOk = x => x.v && !/e-?mail|@/i.test(x.v.split('\n')[0]) && /[0-9]/.test(x.v) && !/^(of|the)\b/i.test(x.v);
+    let adv = l3Candidates(t, adRe('invoice\\s*address|invoicing\\s*address|billing\\s*address')).filter(adOk)[0];
+    if(!adv) adv = l3Candidates(t, adRe('registered\\s*(?:office|address)(?:\\s*address)?|business\\s*address|address')).filter(x => adOk(x) && !/saxon/i.test(t.slice(Math.max(0, x.pos - 200), x.pos + 60)))[0];
+    if(adv){
+      const parts = []; adv.v.split('\n').forEach((ln, n) => { ln = ln.trim(); if(!ln) return; if(n > 0 && /^(tel|phone|fax|e-?mail|attn|attention|contact|company|registration|bank|swift|account|\d+\.\s|\(\w\))/i.test(ln)) return; if(parts.join(' ').length > 160) return; parts.push(ln); });
+      out.address = parts.join(', ').replace(/\s{2,}/g, ' ').replace(/,\s*,/g, ',').replace(/[;,.\s]+$/, '');
+    }
+    return out;
+  }
+
+  async function pdfTextFromUrl(url, maxPages){
+    const token = await getAccessToken(GRAPH_SCOPES);
+    const enc = 'u!' + btoa(unescape(encodeURIComponent(url))).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
+    const res = await fetch('https://graph.microsoft.com/v1.0/shares/' + enc + '/driveItem/content', { headers:{ Authorization:'Bearer ' + token } });
+    if(!res.ok) throw new Error('Graph ' + res.status);
+    const lib = await pdfLib(), doc = await lib.getDocument({ data: new Uint8Array(await res.arrayBuffer()) }).promise;
+    let out = '';
+    for(let n = 1; n <= Math.min(doc.numPages, maxPages); n++){
+      const tc = await (await doc.getPage(n)).getTextContent(); let y = null, line = '';
+      tc.items.forEach(it => { const yy = Math.round((it.transform && it.transform[5]) || 0); if(y !== null && Math.abs(yy - y) > 3){ out += line.trim() + '\n'; line = ''; } y = yy; line += it.str + ' '; });
+      out += line.trim() + '\n';
+    }
+    try{ doc.destroy(); }catch(e){}
+    return out;
+  }
+  /* Used by the Level 3 approve popup: reads the signed agreement Level 2 uploaded. Returns { found, msg }. */
+  window.adocsReadAgreementL3 = async function(group){
+    const v = group.rows[0].values[0], mc = group.mc;
+    const urls = String(v[mc.agreementFileUrl] || '').split(AGREEMENT_FILE_SEP).map(x => x.trim()).filter(Boolean);
+    const names = String(v[mc.agreementFileName] || '').split(AGREEMENT_FILE_SEP).map(x => x.trim());
+    if(!urls.length) return { found:{}, msg:'No signed agreement is attached yet, so nothing could be read.' };
+    const pdfs = urls.map((u, i) => ({ u, n: names[i] || '' })).filter(x => /\.pdf(\?|$)/i.test(x.n) || /\.pdf(\?|$)/i.test(x.u));
+    if(!pdfs.length) return { found:{}, msg:'The signed agreement is not a PDF, so it could not be read automatically. Please type the details.' };
+    let all = '', failed = 0;
+    for(const f of pdfs){
+      try{ all += '\n' + await pdfTextFromUrl(f.u, 60); }catch(err){ failed++; console.warn('Could not read the agreement', err); }
+    }
+    if(all.replace(/\s+/g, '').length < 80) return { found:{}, msg: failed ? 'The signed agreement could not be opened, so nothing was read. Please type the details.' : 'The signed agreement has no readable text (it looks scanned), so nothing was read. Please type the details.' };
+    return { found: findL3Details(all), msg:'' };
+  };
   let reading = false;
   async function readDocs(i, quiet){
     if(!S || reading) return;
