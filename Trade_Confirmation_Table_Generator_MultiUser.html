@@ -23064,9 +23064,12 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
     try{
       const safe = file.name.replace(/[^A-Za-z0-9 ._-]/g, '_');
       await putSf(SF_DONE, safe, file, file.type || 'application/pdf');
+      let tickMsg = '';
+      try{ const tr = window.adocsTickSf02 ? await window.adocsTickSf02(cur) : { ok:false, msg:'' }; tickMsg = tr.ok ? ' The SF-02 Additional Details document is now ticked as Checked.' : (tr.msg ? ' ' + tr.msg : ''); }
+      catch(te){ console.warn('Could not tick SF-02 as checked', te); tickMsg = ' Could not tick the Checked box automatically (' + te.message + ').'; }
       await mutate(list=>list.filter(x=>x.key !== key));
       cur = null; $('sf2r-review-card').style.display = 'none'; renderRequests();
-      ropsShowStatus('sf2r-list-status', 'Stored "' + safe + '" in SF-02 Form Review / Completed and cleared it from the list.', true);
+      ropsShowStatus('sf2r-list-status', 'Stored "' + safe + '" in SF-02 Form Review / Completed and cleared it from the list.' + tickMsg, true);
     }catch(err){ console.error(err); ropsShowStatus('sf2r-action-status', 'Archive failed (the request is kept): ' + err.message, false); }
     finally{ b.disabled = false; }
   });
@@ -23765,7 +23768,34 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(assetGroupStatus(group) === gateStage(group)){ try{ signoff = await signoffState(assetId, group); }catch(e){ console.warn('sign-off not read', e); } }
     const appx = await loadAppx(store, folder);
     const agr = await loadAgr(store, folder);
+    ensureSf02Requests(assetId, group, store, manifest, files).catch(err => console.warn('SF-02 requests not checked', err));
     return { assetId, group, folder, store, manifest, files, appx, agr, found, check: await readCheck(folder, store), signoff };
+  }
+  /* Backfill: a device that already has an SF-02 Additional Details file but no SF-02 review request (uploaded by an older build, or the request was lost) gets its request created when the agreement is opened. Skipped once the SF-02 is ticked Checked (finished). */
+  const sf02Done = {};
+  async function ensureSf02Requests(assetId, group, store, manifest, files){
+    if(!window.sf2rListRequests || !window.sf2rRegisterFromItems) return;
+    if(!(canUpload(group) || currentUserRole === 'admin3' || currentUserRole === 'superadmin')) return;
+    const cat = 'SF-02 Additional Details', items = [];
+    let reqs = null;
+    for(let i = 0; i < group.rows.length; i++){
+      const uid = uidOf(group, i), c = setupOf(group, i);
+      if(!codeValid(c) || sf02Done[assetId + '|' + uid] || checkOf(manifest, uid, cat)) continue;
+      const f = filesFor((files && files[uid]) || [], cat).find(x => /\.pdf$/i.test(x.name || ''));
+      if(!f) continue;
+      sf02Done[assetId + '|' + uid] = 1;
+      if(!reqs) reqs = await window.sf2rListRequests(true);
+      if(reqs.some(r => r.rowUid === uid && r.assetId === assetId)) continue;
+      let owner = null;
+      try{
+        const token = await getAccessToken(GRAPH_SCOPES);
+        const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + store.driveId + '/items/' + f.id + '/content', { headers:{ Authorization:'Bearer ' + token } });
+        if(res.ok) owner = await window.sf2rParseOwnerPdf(new File([await res.blob()], f.name, { type:'application/pdf' }));
+      }catch(e){ console.warn('SF-02 PDF not read for backfill', e); }
+      items.push({ short:c.short, num:c.num, company:c.company, registry:c.registry, country:c.country, type:c.type, category:'', file:null, sf02Owner:owner, assetId, rowUid:uid });
+      if(owner) items[items.length - 1].category = cat, items[items.length - 1].file = true;
+    }
+    if(items.length) await window.sf2rRegisterFromItems(items);
   }
 
   /* ---------- rendering ---------- */
@@ -23866,7 +23896,16 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const cls = { 'Match':'ok', 'Mismatch':'bad', "Can't read":'warn', 'Not uploaded yet':'warn' };
       const codeUid = {}; S.group.rows.forEach((r0, n) => { const c0 = setupOf(S.group, n); if(codeValid(c0)) codeUid['SRE_' + c0.short + c0.num] = uidOf(S.group, n); });
       let hidden = 0;
-      const rows = (c.devices || []).map(d => (d.items || []).filter(it => { const u = codeUid[d.code], ch = u && S.manifest.checks && S.manifest.checks[u]; if(ch && Object.keys(ch).some(k => normDoc(k) === normDoc(it.document))){ hidden++; return false; } return true; }).map(it => '<tr><td>' + esc(d.code) + '</td><td>' + esc(it.document) + '</td><td><span class="adocs-res ' + (cls[it.result] || 'warn') + '">' + esc(it.result) + '</span></td><td>' + esc(it.note) + '</td></tr>').join('')).join('');
+      const rows = (c.devices || []).map(d => (d.items || []).filter(it => { const u = codeUid[d.code], ch = u && S.manifest.checks && S.manifest.checks[u]; if(ch && Object.keys(ch).some(k => normDoc(k) === normDoc(it.document))){ hidden++; return false; } return true; }).map(it => {
+        let res = it.result, note = it.note, rc = cls[it.result] || 'warn';
+        const u = codeUid[d.code], dev = S.group.rows.findIndex((r0, n) => uidOf(S.group, n) === u);
+        if(u && dev >= 0){
+          const cat = checklist(setupOf(S.group, dev)).find(k => normDoc(k) === normDoc(it.document));
+          const fl = cat ? filesFor((S.files && S.files[u]) || [], cat) : [];
+          const newer = fl.some(f => String(f.lastModifiedDateTime || '') > String(c.checkedAt || ''));
+          if(fl.length && (it.result === 'Not uploaded yet' || newer)){ res = it.result === 'Not uploaded yet' ? 'Uploaded, not checked yet' : it.result + ' (older file)'; rc = 'warn'; note = 'This file was uploaded after the last automated check (' + String(c.checkedAt || '').slice(0, 16).replace('T', ' ') + '). It is checked on the next run; open the file to verify it meanwhile.'; }
+        }
+        return '<tr><td>' + esc(d.code) + '</td><td>' + esc(it.document) + '</td><td><span class="adocs-res ' + rc + '">' + esc(res) + '</span></td><td>' + esc(note) + '</td></tr>'; }).join('')).join('');
       body = '<p class="card-note" style="margin-top:0;">Checked ' + esc(String(c.checkedAt || '').slice(0, 16).replace('T', ' ')) + ' by the automated check. It can be wrong: open the file before relying on a result.</p>' +
         (hidden ? '<p class="card-note">' + hidden + ' document result(s) are hidden because Level 3 has marked those documents as checked.</p>' : '') + (rows ? '<div style="overflow-x:auto;"><table class="adocs-check"><thead><tr><th>Device</th><th>Document</th><th>Result</th><th>Note</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p class="card-note" style="margin:0;">Nothing left to show: every checked document is hidden.</p>');
     }
@@ -24898,6 +24937,21 @@ function appxOpenEditor(g, assetId, onUse, opts){
       }catch(err){ console.warn('Could not save the submitted details', err); }
       return complete;
     }catch(err){ console.warn('Could not check documents', err); return false; }
+  };
+  /* SF-02 review finished (final PDF archived): tick "Checked" on that device's SF-02 Additional Details document. */
+  window.adocsTickSf02 = async function(req){
+    if(!req || !req.assetId || !req.rowUid) return { ok:false, msg:'This request is not linked to an agreement row, so nothing was ticked.' };
+    const grp = groupFor(req.assetId); if(!grp) return { ok:false, msg:'The agreement was not found in the loaded list, so nothing was ticked.' };
+    const st = await storeForGroup(grp);
+    const kids = await listChildren(st.driveId, st.root);
+    const dir = await findRecordDir(st, req.assetId, kids);
+    if(!dir) return { ok:false, msg:'The document folder for this agreement was not found, so nothing was ticked.' };
+    const m = await readManifestRaw(dir.name, st);
+    m.checks = m.checks || {};
+    m.checks[req.rowUid] = m.checks[req.rowUid] || {};
+    m.checks[req.rowUid]['SF-02 Additional Details'] = { at: new Date().toISOString(), by: (currentAccount && currentAccount.username) || '', auto: 'SF-02 Form Review archived' };
+    await putBlob(st, dir.name, MANIFEST, new Blob([JSON.stringify(m, null, 2)], { type:'application/json' }), 'application/json');
+    return { ok:true };
   };
   window.adocsAgreementRecord = function(req){
     const g = req.assetId && findAssetRowGroupInCache(req.assetId);
