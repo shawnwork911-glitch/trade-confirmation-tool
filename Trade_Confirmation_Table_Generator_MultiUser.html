@@ -24356,6 +24356,53 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const sw = /\b(?:swift|bic)(?:\s*\/?\s*(?:bic|swift))?(?:\s*code)?\s*[:\-–]?\s*([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b/.exec(block); if(sw) out.swiftCode = sw[1];
     return out;
   }
+  /* Position-based reading of the Party B (Client) table: works whatever order the PDF (or OCR) lists the text in, because rows are rebuilt from x/y positions.
+     items: [{ s, x, x2, y }] with y increasing downward; tol = half a text line. Returns null when no Party B table is found on the page. */
+  function positionalPartyB(items, tol){
+    tol = tol || 4;
+    const its = (items || []).filter(i => i && String(i.s).trim()).sort((a, b) => a.y - b.y || a.x - b.x);
+    const lines = [];
+    its.forEach(it => { const L = lines[lines.length - 1]; if(L && Math.abs(it.y - L.y) <= tol) L.items.push(it); else lines.push({ y: it.y, items: [it] }); });
+    lines.forEach(L => { L.items.sort((a, b) => a.x - b.x); L.text = L.items.map(i => String(i.s).trim()).join(' ').replace(/\s+/g, ' '); });
+    const bankIdx = lines.findIndex(L => /Bank\s*name/i.test(L.text));
+    if(bankIdx < 0) return null;
+    let regIdx = -1; for(let i = bankIdx - 1; i >= Math.max(0, bankIdx - 14); i--){ if(/Registration\s*(?:number|no)/i.test(lines[i].text)){ regIdx = i; break; } }
+    if(regIdx < 0) return null;
+    let endIdx = lines.findIndex((L, i) => i > bankIdx && /Party\s*A\s*and\s*Party\s*B/i.test(L.text)); if(endIdx < 0) endIdx = Math.min(lines.length, bankIdx + 4);
+    const defs = [
+      ['reg', /Registration\s*(?:number|no\.?)/i], ['addr', /Registered\s*address/i], ['contact', /Contact\s*person/i],
+      ['phone', /^\W*Phone\b/i], ['email', /^\W*E-?\s*mail\b/i], ['inv', /Invoicing\s*address/i],
+      ['acctEmail', /Account\s*Department/i], ['bank', /Bank\s*name/i], ['acct', /Bank\s*account\s*(?:number|no\.?)/i]
+    ];
+    const labels = []; let from = regIdx;
+    defs.forEach(([k, rx]) => {
+      for(let i = from; i < endIdx; i++){
+        const L = lines[i]; let str = '', last = null; const spans = [];
+        L.items.forEach(it => { const s0 = str.length; str += (str ? ' ' : '') + String(it.s).trim(); spans.push({ it, s0: str.length - String(it.s).trim().length, e0: str.length }); });
+        const m = rx.exec(str); if(!m) continue;
+        const endOff = m.index + m[0].length; const sp = spans.filter(p => p.s0 < endOff).pop();
+        labels.push({ k, i, y: L.y, endX: sp ? sp.it.x2 : L.items[0].x2 }); from = i + 1; return;
+      }
+    });
+    if(!labels.some(l => l.k === 'bank')) return null;
+    const valueX = Math.max.apply(null, labels.map(l => l.endX));
+    const yEnd = endIdx < lines.length ? lines[endIdx].y : labels[labels.length - 1].y + tol * 6;
+    const val = k => {
+      const idx = labels.findIndex(l => l.k === k); if(idx < 0) return '';
+      const top = labels[idx].y - tol * 1.2, bottom = (idx + 1 < labels.length ? labels[idx + 1].y : yEnd) - tol * 1.2;
+      const vs = its.filter(i => i.x >= valueX - 1 && i.y >= top && i.y < bottom).sort((a, b) => a.y - b.y || a.x - b.x);
+      const rows = []; vs.forEach(it => { const R = rows[rows.length - 1]; if(R && Math.abs(it.y - R.y) <= tol) R.t.push(String(it.s).trim()); else rows.push({ y: it.y, t: [String(it.s).trim()] }); });
+      return rows.map(r => r.t.join(' ')).join('\n').trim();
+    };
+    const out = {};
+    let v = val('reg').split('\n')[0].trim(); if(/[0-9A-Z]{4}/.test(v) && v.length < 60) out.regNumber = v;
+    v = val('addr').split('\n').map(x => x.trim()).filter(Boolean).join(', ').replace(/\s{2,}/g, ' ').replace(/[;,.\s]+$/, ''); if(v.length > 5) out.address = v;
+    const em = /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/.exec(val('acctEmail').replace(/\s+/g, '')) || /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/.exec(val('acctEmail')); if(em) out.financeEmail = em[0];
+    v = val('bank').split('\n').join(' ').trim(); if(v.length > 2) out.bankName = v;
+    const ac = /[0-9][0-9 \-]{4,28}[0-9]/.exec(val('acct').split('\n').join(' ')); if(ac) out.bankAccountNumber = ac[0].replace(/\s+/g, ' ').trim();
+    const sw = /\b([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b/.exec(val('swift') || ''); if(sw) out.swiftCode = sw[1];
+    return out;
+  }
   function findL3Details(text){
     const pb = findPartyB(text);
     return pb || findL3DetailsGeneric(text);
@@ -24394,7 +24441,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     return out;
   }
 
-  async function pdfTextFromUrl(url, maxPages, keep){
+  async function pdfTextFromUrl(url, maxPages, keep, meta){
     const token = await getAccessToken(GRAPH_SCOPES);
     const enc = 'u!' + btoa(unescape(encodeURIComponent(url))).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
     const res = await fetch('https://graph.microsoft.com/v1.0/shares/' + enc + '/driveItem/content', { headers:{ Authorization:'Bearer ' + token } });
@@ -24405,6 +24452,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     let out = '';
     for(let n = 1; n <= Math.min(doc.numPages, maxPages); n++){
       const tc = await (await doc.getPage(n)).getTextContent(); let y = null, line = '';
+      if(n === 1 && meta) meta.items = tc.items.filter(it => it.str && it.str.trim()).map(it => ({ s: it.str, x: it.transform[4], x2: it.transform[4] + (it.width || 0), y: -it.transform[5] }));
       tc.items.forEach(it => { const yy = Math.round((it.transform && it.transform[5]) || 0); if(y !== null && Math.abs(yy - y) > 3){ out += line.trim() + '\n'; line = ''; } y = yy; line += it.str + ' '; });
       out += line.trim() + '\n';
     }
@@ -24412,31 +24460,28 @@ function appxOpenEditor(g, assetId, onUse, opts){
     return out;
   }
   /* OCR for scanned agreements: renders the first pages and recognises the text; stops as soon as the Party B (Client) table has been read. */
-  async function ocrAgreement(bufs){
-    await loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+  async function ocrAgreement(buf){
+    await loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@4.1.4/dist/tesseract.min.js');
     if(!window.Tesseract) throw new Error('OCR library did not load');
     const lib = await pdfLib();
-    const worker = await window.Tesseract.createWorker('eng');
-    let out = '';
+    if(typeof assetL3ReadNote === 'function') assetL3ReadNote('Reading page 1 with text recognition (OCR)… this can take a minute the first time.');
+    const doc = await lib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+    const worker = await window.Tesseract.createWorker();
     try{
+      await worker.loadLanguage('eng'); await worker.initialize('eng');
       try{ await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }); }catch(e){}
-      for(const buf of bufs){
-        const doc = await lib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
-        const total = Math.min(doc.numPages, 8);
-        for(let n = 1; n <= total; n++){
-          if(typeof assetL3ReadNote === 'function') assetL3ReadNote('Scanned agreement: reading text (page ' + n + ' of ' + total + ')… this can take a minute the first time.');
-          const page = await doc.getPage(n), vp = page.getViewport({ scale: 2.2 });
-          const canvas = document.createElement('canvas'); canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
-          await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-          const r = await worker.recognize(canvas); out += '\n' + r.data.text;
-          canvas.width = 0; canvas.height = 0;
-          const pb = findPartyB(out); if(pb && (pb.bankName || pb.bankAccountNumber)) break;
-        }
-        try{ doc.destroy(); }catch(e){}
-        const pb2 = findPartyB(out); if(pb2 && (pb2.bankName || pb2.bankAccountNumber)) break;
-      }
-    }finally{ try{ await worker.terminate(); }catch(e){} }
-    return out;
+      const page = await doc.getPage(1), vp = page.getViewport({ scale: 2.4 });
+      const canvas = document.createElement('canvas'); canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      const r = await worker.recognize(canvas);
+      canvas.width = 0; canvas.height = 0;
+      let words = r.data.words || [];
+      if(!words.length && r.data.blocks) words = r.data.blocks.flatMap(bk => (bk.paragraphs || []).flatMap(pg => (pg.lines || []).flatMap(l => l.words || [])));
+      const items = words.filter(w => w.text && w.text.trim() && w.bbox).map(w => ({ s: w.text, x: w.bbox.x0, x2: w.bbox.x1, y: w.bbox.y1 }));
+      const hs = words.filter(w => w.bbox).map(w => w.bbox.y1 - w.bbox.y0).sort((x, y) => x - y);
+      const tol = Math.max(4, (hs[Math.floor(hs.length / 2)] || 16) * 0.55);
+      return { text: r.data.text || '', items, tol };
+    }finally{ try{ doc.destroy(); }catch(e){} try{ await worker.terminate(); }catch(e){} }
   }
   /* Used by the Level 3 approve popup: reads the signed agreement Level 2 uploaded. Returns { found, msg }. */
   window.adocsReadAgreementL3 = async function(group){
@@ -24446,22 +24491,33 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(!urls.length) return { found:{}, msg:'No signed agreement is attached yet, so nothing could be read.' };
     const pdfs = urls.map((u, i) => ({ u, n: names[i] || '' })).filter(x => /\.pdf(\?|$)/i.test(x.n) || /\.pdf(\?|$)/i.test(x.u));
     if(!pdfs.length) return { found:{}, msg:'The signed agreement is not a PDF, so it could not be read automatically. Please type the details.' };
-    let all = '', failed = 0; const files = [], bufs = [];
-    for(const f of pdfs){
-      const keep = [];
-      try{ all += '\n' + await pdfTextFromUrl(f.u, 60, keep); }catch(err){ failed++; console.warn('Could not read the agreement', err); }
+    let all = '', failed = 0; const files = [], bufs = [], meta = {};
+    for(let n = 0; n < pdfs.length; n++){
+      const f = pdfs[n], keep = [];
+      try{ all += '\n' + await pdfTextFromUrl(f.u, 60, keep, n === 0 ? meta : null); }catch(err){ failed++; console.warn('Could not read the agreement', err); }
       if(keep.length) bufs.push(keep[0]);
       if(keep.length) files.push({ name: f.n || 'Agreement.pdf', webUrl: f.u, blobUrl: URL.createObjectURL(new Blob([keep[0]], { type:'application/pdf' })) });
     }
-    if(all.replace(/\s+/g, '').length < 80 && bufs.length && !failed){
-      /* Scanned PDF: read it with OCR in the browser (nothing is uploaded anywhere; only the OCR library is downloaded). */
-      try{
-        const txt = await ocrAgreement(bufs);
-        if(txt.replace(/\s+/g, '').length >= 80){ const fd = findL3Details(txt); return { found: fd, files, msg:'', ocr:true }; }
-      }catch(err){ console.warn('OCR failed', err); return { found:{}, files, msg:'The agreement is a scan and the automatic text recognition failed (' + (err && err.message ? err.message : err) + '). Please type the details; use the preview to check them.' }; }
+    if(failed && !bufs.length) return { found:{}, files, msg:'The signed agreement could not be opened, so nothing was read. Please type the details.' };
+    /* 1) the text inside the PDF (the Party B table is on page 1), 2) if anything is still missing, OCR of page 1 */
+    const digitalLen = all.replace(/\s+/g, '').length;
+    let found = {};
+    if(digitalLen >= 80){
+      let pp = null; try{ pp = meta.items ? positionalPartyB(meta.items, 4) : null; }catch(e){ console.warn(e); }
+      found = pp || findL3Details(all) || {};
     }
-    if(all.replace(/\s+/g, '').length < 80) return { found:{}, files, msg: failed ? 'The signed agreement could not be opened, so nothing was read. Please type the details.' : 'The signed agreement has no readable text (it looks scanned), so nothing was read. Please type the details.' };
-    return { found: findL3Details(all), files, msg:'' };
+    const need = assetL3FieldsFor(group.type).filter(f => !f.optional).map(f => f.key);
+    let usedOcr = false, ocrErr = '';
+    if(bufs.length && need.some(k => !found[k])){
+      try{
+        const o = await ocrAgreement(bufs[0]);
+        let fo = null; try{ fo = o.items.length ? positionalPartyB(o.items, o.tol) : null; }catch(e){ console.warn(e); }
+        fo = fo || findPartyB(o.text) || {};
+        need.concat(['swiftCode']).forEach(k => { if(!found[k] && fo[k]){ found[k] = fo[k]; usedOcr = true; } });
+      }catch(err){ console.warn('OCR failed', err); ocrErr = err && err.message ? err.message : String(err); }
+    }
+    if(!Object.keys(found).length) return { found:{}, files, msg: (digitalLen < 80 ? 'The agreement is a scan' : 'The details could not be found on the first page') + ' and the automatic reading' + (ocrErr ? ' failed (' + ocrErr + ')' : ' found nothing') + '. Please type the details; the preview is next to the form.' };
+    return { found, files, msg:'', ocr:usedOcr };
   };
   let reading = false;
   /* Compare a value already in the HTML (e.g. typed by BD at the front for Level 1) with what the uploaded document says. Loose on purpose: only clear differences are flagged. */
