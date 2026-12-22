@@ -20311,6 +20311,8 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
       '<td style="padding:6px;">'+statusBadge(status)+
         (trail ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">'+trail+'</div>' : '')+
         (agreementUrl ? '<div style="font-size:11px;margin-top:2px;">'+agreementLinksHtml(agreementUrl, '<br>')+'</div>' : '')+
+        ((status === STATUS_SUBMITTED || status === STATUS_APPROVED) && window.adocsCanRegister && window.adocsCanRegister(g)
+          ? '<label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;margin-top:6px;cursor:pointer;" title="Ops: tick once the devices are registered."><input type="checkbox" class="asset-history-register-cb" data-assetid="'+id+'"> Registered</label>' : '')+
         (isTaggedViewer
           ? '<div style="font-size:11px;color:#4a2d63;margin-top:2px;">👁 You\'re tagged on this agreement — view only</div>'
           : (taggedBdName ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Tagged: '+escapeHtml(taggedBdName)+' (view only)</div>' : ''))+
@@ -20601,6 +20603,14 @@ document.addEventListener('click', function(e){
       approve.disabled = true;
       approveAssetDeal(id).catch(err => { console.error('Asset approve failed', err); alert('Approve failed: ' + err.message); approve.disabled = false; });
     }
+    return;
+  }
+  const regCb = e.target.closest('.asset-history-register-cb');
+  if(regCb){
+    if(!regCb.checked) return;
+    if(!confirm('Mark Asset ID ' + friendlyAssetId(regCb.dataset.assetid) + ' as Registered? The status will change in the form, the Asset Approval Record List and the masterlist.')){ regCb.checked = false; return; }
+    regCb.disabled = true;
+    window.adocsRegisterAsset(regCb.dataset.assetid).catch(err => { console.error('Register failed', err); alert('Could not mark as Registered: ' + err.message); regCb.checked = false; regCb.disabled = false; });
     return;
   }
   const docsBtn = e.target.closest('.asset-history-docs-btn');
@@ -23122,7 +23132,11 @@ async function graphFetchAll(path){
     o.devices = o.devices || {};
     return o;
   }
-  async function writeManifest(){
+  async function writeManifest(keepOwnChecks){
+    // Never overwrite Level 3's ticks with an older copy held by this page.
+    if(!keepOwnChecks){
+      try{ const live = await readManifestRaw(S.folder, S.store); if(live.checks) S.manifest.checks = live.checks; else delete S.manifest.checks; }catch(err){ console.warn('Could not refresh the checked documents', err); }
+    }
     S.manifest.assetId = S.assetId;
     S.manifest.details = submissionOf(S.group, S.manifest, S.assetId);   // lets the daily check scan partly uploaded assets
     await putBlob(S.store, S.folder, MANIFEST, new Blob([JSON.stringify(S.manifest, null, 2)], { type:'application/json' }), 'application/json');
@@ -23634,6 +23648,23 @@ function appxOpenEditor(g, assetId, onUse, opts){
     $('adocs-empty').style.display = groups.length ? 'none' : '';
   }
   const opt = (value, label, current) => '<option value="' + esc(value) + '"' + (value === current ? ' selected' : '') + '>' + esc(label) + '</option>';
+  /* Level 3 (Admin Level 3 / Super Admin) can review documents at any time and tick "Checked" per document.
+     A checked document is locked: BD can no longer add or remove its files until Level 3 unticks it. */
+  const canCheckDocs = g => (currentUserRole === 'admin3' || currentUserRole === 'superadmin') && [STATUS_PENDING_DOCS, STATUS_REVERTED_2, STATUS_PENDING_2, STATUS_PENDING_3, STATUS_PENDING_CHANGE_3].includes(assetGroupStatus(g));
+  const checkOf = (manifest, uid, category) => (manifest && manifest.checks && manifest.checks[uid] && manifest.checks[uid][category]) || null;
+  const normDoc = x => String(x || '').toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  async function toggleCheck(card, d, on){
+    const i = Number(card.dataset.i), uid = card.dataset.uid, category = checklist(setupOf(S.group, i))[d];
+    await change(on ? 'Saving…' : 'Removing the tick…', async () => {
+      const m = await readManifest(S.folder, S.store, S.group);
+      const checks = JSON.parse(JSON.stringify(m.checks || {}));
+      if(on){ checks[uid] = checks[uid] || {}; checks[uid][category] = { at: new Date().toISOString(), by: currentAccount.username }; }
+      else if(checks[uid]){ delete checks[uid][category]; if(!Object.keys(checks[uid]).length) delete checks[uid]; }
+      S.manifest.checks = checks;
+      await writeManifest(true);
+      return on ? category + ' marked as checked. BD can no longer change it.' : category + ' unticked. BD can change it again.';
+    }, { allow: canCheckDocs });
+  }
   function deviceHtml(g, i, editable){
     const uid = uidOf(g, i), c = setupOf(g, i), files = S.files[uid] || [], docs = checklist(c);
     const miss = missingFor(c, files);
@@ -23665,19 +23696,23 @@ function appxOpenEditor(g, assetId, onUse, opts){
     html += '<div class="rops-required-wrap">' + docs.map((category, d) => {
       const have = filesFor(files, category), min = ropsCategoryMinFiles(category), max = ropsCategoryMaxFiles(category);
       const optional = OPTIONAL.includes(category);
+      const chk = checkOf(S.manifest, uid, category), canTick = canCheckDocs(g) && have.length >= Math.max(1, min);
+      const editableCat = editable && !chk;
       const status = have.length >= min ? '<span class="rops-doc-status saved">' + have.length + ' file' + (have.length === 1 ? '' : 's') + '</span>'
         : optional ? '<span class="rops-doc-status">Optional</span>'
         : '<span class="rops-doc-status missing">' + (min > 1 ? have.length + ' / ' + min + ' files' : 'Missing') + '</span>';
       const rows = have.length ? have.map(f => '<div class="rops-doc-file"><a href="' + esc(f.webUrl) + '" target="_blank" rel="noopener">' + esc(f.name) + '</a>' +
-        (editable ? ' <button type="button" class="secondary small-btn" data-remove="' + esc(f.id) + '">Remove</button>' : '') + '</div>').join('') : '<div class="rops-doc-file">No file uploaded</div>';
+        (editableCat ? ' <button type="button" class="secondary small-btn" data-remove="' + esc(f.id) + '">Remove</button>' : '') + '</div>').join('') : '<div class="rops-doc-file">No file uploaded</div>';
       const form = ROPS_DOWNLOAD_FORMS[category];
       const extra = (form ? '<button type="button" class="secondary rops-sample-btn" data-form="' + d + '">' + (form.mime === 'application/pdf' ? 'Download fillable PDF' : 'Download Word form') + '</button>'
           : (ropsGetSampleForContext(category, c) ? '<button type="button" class="secondary rops-sample-btn" data-sample="' + d + '">View sample</button>' : '')) +
-        (category === 'Owner Declaration Form' && editable ? '<button type="button" class="secondary rops-sample-btn" data-fill-od="1">Fill declaration</button>' : '');
+        (category === 'Owner Declaration Form' && editableCat ? '<button type="button" class="secondary rops-sample-btn" data-fill-od="1">Fill declaration</button>' : '');
       const accept = ropsIsAssetPhotoCategory(category) ? ' accept=".jpg,.jpeg,image/jpeg"' : ropsIsSf02Category(category) ? ' accept=".pdf,application/pdf"' : '';
-      const action = editable && have.length < max
+      const action = editableCat && have.length < max
         ? '<button type="button" class="secondary small-btn" data-pick="' + d + '">' + (ropsIsSf02Category(category) ? 'Upload filled PDF' : 'Add file') + '</button><input class="rops-hidden-file" type="file" data-input="' + d + '"' + accept + (max === 1 ? '' : ' multiple') + '>' : '';
-      return '<div class="rops-required-row"><div><div class="rops-doc-name">' + esc(category) + extra + '</div>' + rows + '</div><div>' + status + '</div><div class="rops-doc-actions">' + action + '</div></div>';
+      const tick = canTick ? '<label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;cursor:pointer;" title="Level 3: tick once you have reviewed this document. BD can then no longer change it."><input type="checkbox" data-chk="' + d + '"' + (chk ? ' checked' : '') + '> Checked</label>' : '';
+      const chkNote = chk ? '<div style="font-size:11px;color:#1f7a4d;margin-top:4px;">✓ Checked by ' + esc(chk.by || '') + ' on ' + esc(String(chk.at || '').slice(0, 10)) + (editable ? ' · locked' : '') + '</div>' : '';
+      return '<div class="rops-required-row"><div><div class="rops-doc-name">' + esc(category) + extra + '</div>' + rows + '</div><div>' + status + chkNote + '</div><div class="rops-doc-actions">' + action + tick + '</div></div>';
     }).join('') + '</div>' + detailsHtml(g, i, editable) + '</div>';
     return html;
   }
@@ -23689,9 +23724,11 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(!c) body = '<p class="card-note" style="margin:0;">Not checked yet. The check runs on weekday mornings and also covers documents that are only partly uploaded.</p>';
     else{
       const cls = { 'Match':'ok', 'Mismatch':'bad', "Can't read":'warn', 'Not uploaded yet':'warn' };
-      const rows = (c.devices || []).map(d => (d.items || []).map(it => '<tr><td>' + esc(d.code) + '</td><td>' + esc(it.document) + '</td><td><span class="adocs-res ' + (cls[it.result] || 'warn') + '">' + esc(it.result) + '</span></td><td>' + esc(it.note) + '</td></tr>').join('')).join('');
+      const codeUid = {}; S.group.rows.forEach((r0, n) => { const c0 = setupOf(S.group, n); if(codeValid(c0)) codeUid['SRE_' + c0.short + c0.num] = uidOf(S.group, n); });
+      let hidden = 0;
+      const rows = (c.devices || []).map(d => (d.items || []).filter(it => { const u = codeUid[d.code], ch = u && S.manifest.checks && S.manifest.checks[u]; if(ch && Object.keys(ch).some(k => normDoc(k) === normDoc(it.document))){ hidden++; return false; } return true; }).map(it => '<tr><td>' + esc(d.code) + '</td><td>' + esc(it.document) + '</td><td><span class="adocs-res ' + (cls[it.result] || 'warn') + '">' + esc(it.result) + '</span></td><td>' + esc(it.note) + '</td></tr>').join('')).join('');
       body = '<p class="card-note" style="margin-top:0;">Checked ' + esc(String(c.checkedAt || '').slice(0, 16).replace('T', ' ')) + ' by the automated check. It can be wrong: open the file before relying on a result.</p>' +
-        '<div style="overflow-x:auto;"><table class="adocs-check"><thead><tr><th>Device</th><th>Document</th><th>Result</th><th>Note</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+        (hidden ? '<p class="card-note">' + hidden + ' document result(s) are hidden because Level 3 has marked those documents as checked.</p>' : '') + (rows ? '<div style="overflow-x:auto;"><table class="adocs-check"><thead><tr><th>Device</th><th>Document</th><th>Result</th><th>Note</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p class="card-note" style="margin:0;">Nothing left to show: every checked document is hidden.</p>');
     }
     delete badgeCache[S.assetId];
     return '<div class="card" id="adocs-check"><h3 style="margin-top:0;">Document check</h3>' + body + '</div>';
@@ -23720,42 +23757,47 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const r = S.manifest && S.manifest.registered;
       return '<div class="card" style="border-left:4px solid #2e7d32;"><p class="card-note" style="margin:0;">Registered' + (r ? ' by ' + esc(r.by || '') + ' on ' + esc(String(r.at || '').slice(0, 16).replace('T', ' ')) : '') + '. The status is updated in the Asset Approval Record List and the masterlist.</p></div>';
     }
-    if(status !== STATUS_SUBMITTED && status !== STATUS_APPROVED) return '';
-    return '<div class="card"><h3 style="margin-top:0;">Ops registration</h3><p class="card-note" style="margin-top:0;">This agreement is Submitted to Ops. Tick “Registered” once the devices are registered: the status becomes Registered here, in the Asset Approval Record List and in the masterlist.</p>' +
-      (canRegister(g) ? '<label style="display:flex;gap:8px;align-items:center;font-weight:600;"><input type="checkbox" id="adocs-register"' + (busy ? ' disabled' : '') + '> Registered</label>' : '<p class="card-note" style="margin:0;">Only Admin Level 3 or Super Admin (Ops) can tick this.</p>') + '</div>';
+    return '';
   }
-  async function registerAsset(){
-    if(!confirm('Mark this agreement as Registered? The status will change in the form, the Asset Approval Record List and the masterlist.')){ render(); return; }
-    await change('Marking as Registered…', async () => {
-      const g = S.group;
-      if(!canRegister(g)) throw new Error('Only Admin Level 3 or Super Admin can mark a Submitted agreement as Registered.');
-      const now = new Date().toISOString(), who = currentAccount.username || 'unknown';
-      const entry = 'Status changed to REGISTERED by ' + who + ' (Ops) on ' + auditTimestampLabel();
-      const errors = [];
-      let k = 0;
-      for(const r of g.rows){
-        k++;
-        const values = cloneRowValues(r.values[0]);
-        values[g.mc.status] = STATUS_REGISTERED;
-        if(k === 1) values[g.mc.description] = appendAssetHistory(values[g.mc.description], entry);
-        await updateTableRow(g.tableName, r.index, values);
-        try{
-          const itemId = String(values[g.mc.approvedListItemId] || '').trim();
-          if(itemId) await setAssetApprovalListStatus(itemId, STATUS_REGISTERED);
-          else{
-            const created = await addAssetApprovalToList(g.type, values);
-            if(created){ values[g.mc.approvedListItemId] = String(created); await updateTableRow(g.tableName, r.index, values); }
-          }
-        }catch(err){ console.error(err); errors.push('Device ' + k + ': ' + err.message); }
-      }
-      const m = await readManifest(S.folder, S.store, g);
-      S.manifest.registered = { at: now, by: who };
-      await writeManifest();
-      await loadAllAssetLogTables();
-      refreshAssetQueueAndHistoryUi();
-      return 'Registered.' + (errors.length ? ' The row status is saved, but the Asset Approval Record List update failed:\n' + errors.join('\n') : '');
-    }, { allow: canRegister });
-  }
+  /* Called from the Asset list (Submitted rows): Ops ticks "Registered". */
+  window.adocsRegisterAsset = async function(assetId){
+    const g = findAssetRowGroupInCache(assetId);
+    if(!g) throw new Error('Could not find this agreement. Please refresh and try again.');
+    await loadAllAssetLogTables();
+    const live = findAssetRowGroupInCache(assetId) || g;
+    if(!canRegister(live)) throw new Error('Only Admin Level 3 or Super Admin can mark a Submitted agreement as Registered.');
+    const now = new Date().toISOString(), who = currentAccount.username || 'unknown';
+    const entry = 'Status changed to REGISTERED by ' + who + ' (Ops) on ' + auditTimestampLabel();
+    const errors = [];
+    let k = 0;
+    for(const r of live.rows){
+      k++;
+      const values = cloneRowValues(r.values[0]);
+      values[live.mc.status] = STATUS_REGISTERED;
+      if(k === 1) values[live.mc.description] = appendAssetHistory(values[live.mc.description], entry);
+      await updateTableRow(live.tableName, r.index, values);
+      try{
+        const itemId = String(values[live.mc.approvedListItemId] || '').trim();
+        if(itemId) await setAssetApprovalListStatus(itemId, STATUS_REGISTERED);
+        else{
+          const created = await addAssetApprovalToList(live.type, values);
+          if(created){ values[live.mc.approvedListItemId] = String(created); await updateTableRow(live.tableName, r.index, values); }
+        }
+      }catch(err){ console.error(err); errors.push('Device ' + k + ': ' + err.message); }
+    }
+    // Remember who/when for the Document Checklist timeline.
+    try{
+      const st = await storeForName(String(live.rows[0].values[0][live.mc.bdInCharge] || '').trim());
+      const folder = await agreementFolder(assetId, false, st);
+      const manifest = await readManifest(folder, st, live);
+      manifest.registered = { at: now, by: who };
+      await putBlob(st, folder, MANIFEST, new Blob([JSON.stringify(manifest, null, 2)], { type:'application/json' }), 'application/json');
+    }catch(err){ console.warn('Could not save the registered date to the agreement folder', err); }
+    await loadAllAssetLogTables();
+    refreshAssetQueueAndHistoryUi();
+    if(errors.length) alert('The status is now Registered in the form, but the Asset Approval Record List update failed:\n' + errors.join('\n'));
+  };
+  window.adocsCanRegister = g => canRegister(g);
   async function addL2Update(){
     const ta = $('adocs-l2u-text'), text = String((ta && ta.value) || '').replace(/\s*[\r\n]+\s*/g, ' ').trim();
     if(!text){ ropsShowStatus('adocs-status', 'Please write the update first.', false); return; }
@@ -24183,6 +24225,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const picked = Array.from(fileList), state0 = S;
     await change('Uploading…', async () => {
       const existing = S.files[uid] || [];
+      { const live = await readManifest(S.folder, S.store, S.group); if(checkOf(live, uid, category)) throw new Error(category + ' has been checked by Level 3, so it is locked. Ask Level 3 to untick it if it needs to change.'); }
       if(!hasCompany(c)) throw new Error('Enter the company name for this device first. It becomes the master folder name.');
       if(picked.some(f => f.size > MAX_BYTES)) throw new Error('Each file must be 100 MB or smaller.');
       if(ropsIsAssetPhotoCategory(category) && picked.some(f => !ropsAssetPhotoFileIsValid(f))) throw new Error('Asset Photo files must be JPG or JPEG.');
@@ -24213,6 +24256,9 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const item = (S.files[card.dataset.uid] || []).find(f => f.id === itemId);
     if(!item || !confirm('Remove ' + item.name + ' from SharePoint?')) return;
     await change('Removing…', async () => {
+      const live = await readManifest(S.folder, S.store, S.group), uid = card.dataset.uid, docs = checklist(setupOf(S.group, Number(card.dataset.i)));
+      const cat = docs.find(c0 => filesFor(S.files[uid] || [], c0).some(f => f.id === itemId));
+      if(cat && checkOf(live, uid, cat)) throw new Error(cat + ' has been checked by Level 3, so it is locked.');
       await graphFetch('/drives/' + S.store.driveId + '/items/' + itemId, { method:'DELETE' });
     });
   }
@@ -24859,7 +24905,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
     }
   });
   $('adocs-body').addEventListener('change', e => {
-    if(e.target && e.target.id === 'adocs-register' && e.target.checked && S){ registerAsset(); }
+    const t = e.target;
+    if(t && t.dataset && t.dataset.chk !== undefined && S){ const card = t.closest('.adocs-device'); if(card) toggleCheck(card, Number(t.dataset.chk), t.checked); }
   });
   $('adocs-body').addEventListener('click', e => {
     const b = e.target.closest('button'); if(!b) return;
