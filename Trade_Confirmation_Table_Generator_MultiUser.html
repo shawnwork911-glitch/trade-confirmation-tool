@@ -8324,11 +8324,31 @@ function statusMatchesFilter(status, filter){
   if(PENDING_LEVEL_GROUPS[filter]) return PENDING_LEVEL_GROUPS[filter].includes(status);
   return status === filter;
 }
-const ALL_CONFIRMATION_STATUSES = [STATUS_PENDING_1, STATUS_REVERTED_1, STATUS_PENDING_DOCS, STATUS_PENDING_2, STATUS_REVERTED_2, STATUS_PENDING_3, STATUS_REVERTED_3, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CHANGE_3, STATUS_PENDING_CANCEL_1, STATUS_PENDING_CANCEL_2, STATUS_APPROVED, STATUS_SUBMITTED, STATUS_REGISTERED, STATUS_REJECTED];
+const ALL_CONFIRMATION_STATUSES = [STATUS_PENDING_1, STATUS_REVERTED_1, STATUS_PENDING_DOCS, STATUS_PENDING_2, STATUS_REVERTED_2, STATUS_PENDING_3, STATUS_REVERTED_3, STATUS_PENDING_DELIVERY_1, STATUS_PENDING_CHANGE_3, STATUS_PENDING_CANCEL_1, STATUS_PENDING_CANCEL_2, STATUS_APPROVED, STATUS_REJECTED];
 function confirmationGroupType(g){
   return (g && g.sourceTable === CC_LOG_TABLE_NAME) ? 'carboncredit' : 'recs';
 }
 function confirmationGroupTypeLabel(g){ return confirmationGroupType(g) === 'carboncredit' ? 'Carbon Credit' : 'RECs'; }
+// Status dropdowns of My saved / All confirmations: Asset has no "Approved" (it ends at Submitted, then Registered);
+// RECs and Carbon Credit keep Approved.
+function syncConfirmationStatusOptions(type){
+  const list = type === 'asset'
+    ? ALL_CONFIRMATION_STATUSES.filter(s => s !== STATUS_APPROVED)
+    : ALL_CONFIRMATION_STATUSES;
+  ['history-filter-status','admin-filter-status'].forEach(id => {
+    const sel = document.getElementById(id); if(!sel || !sel.options.length) return;
+    const prev = sel.value;
+    let opts = list.slice();
+    if(type === 'asset'){
+      const at = opts.indexOf(STATUS_PENDING_CHANGE_3);
+      opts.splice(at >= 0 ? at + 1 : opts.length, 0, STATUS_SUBMITTED, STATUS_REGISTERED);
+    }
+    sel.innerHTML = '<option value="">All statuses</option><option value="'+STATUS_FILTER_RETURNED+'">Returned to submitter (any level)</option>' +
+      opts.map(s=>'<option value="'+escapeHtml(s)+'">'+escapeHtml(s)+'</option>').join('');
+    sel.value = opts.includes(prev) || prev === STATUS_FILTER_RETURNED ? prev : '';
+    if(sel.value !== prev) sel.dispatchEvent(new Event('change', {bubbles:true}));
+  });
+}
 function populateConfirmationFilterSelects(){
   // Technology filter: every specific tech (not Carbon Credit's fixed "CC").
   ['history-filter-tech','queue-filter-tech','admin-filter-tech'].forEach(id=>{
@@ -20962,6 +20982,7 @@ function setConfirmationTypeTab(type, opts){
     b.classList.toggle('active', b.getAttribute('data-confirmation-type') === type);
   });
   CONFIRMATION_TYPE_SELECTS.forEach(id => { const el = document.getElementById(id); if(el) el.value = type; });
+  try{ syncConfirmationStatusOptions(type); }catch(e){ console.warn(e); }
   // Order type exists on RECs and Carbon Credit only.
   // Technology filter is RECs-only (Carbon Credit is always "CC"; Assets have none).
   ['history-filter-tech','queue-filter-tech','admin-filter-tech'].forEach(id=>{
