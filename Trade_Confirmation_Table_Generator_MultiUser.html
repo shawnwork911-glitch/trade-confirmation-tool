@@ -23269,7 +23269,7 @@ async function graphFetchAll(path){
   async function writeManifest(keepOwnChecks){
     // Never overwrite Level 3's ticks with an older copy held by this page.
     if(!keepOwnChecks){
-      try{ const live = await readManifestRaw(S.folder, S.store); if(live.checks) S.manifest.checks = live.checks; else delete S.manifest.checks; }catch(err){ console.warn('Could not refresh the checked documents', err); }
+      try{ const live = await readManifestRaw(S.folder, S.store); if(live.checks) S.manifest.checks = live.checks; else delete S.manifest.checks; if(live.events && (!S.manifest.events || live.events.length > S.manifest.events.length)) S.manifest.events = live.events; if(live.docComments && (!S.manifest.docComments || live.docComments.length > S.manifest.docComments.length)) S.manifest.docComments = live.docComments; }catch(err){ console.warn('Could not refresh the checked documents', err); }
     }
     S.manifest.assetId = S.assetId;
     S.manifest.details = submissionOf(S.group, S.manifest, S.assetId);   // lets the daily check scan partly uploaded assets
@@ -23823,6 +23823,45 @@ function appxOpenEditor(g, assetId, onUse, opts){
   const canCheckDocs = g => (currentUserRole === 'admin3' || currentUserRole === 'superadmin') && [STATUS_PENDING_DOCS, STATUS_REVERTED_2, STATUS_PENDING_2, STATUS_PENDING_3, STATUS_PENDING_CHANGE_3].includes(assetGroupStatus(g));
   const checkOf = (manifest, uid, category) => (manifest && manifest.checks && manifest.checks[uid] && manifest.checks[uid][category]) || null;
   const normDoc = x => String(x || '').toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  /* Level 3 comments on a single document (sent to BD). Stored in the record file as docComments; every action is also logged in events for the timeline. */
+  const docComments = () => (S && S.manifest && Array.isArray(S.manifest.docComments)) ? S.manifest.docComments : [];
+  const commentsFor = (uid, category) => docComments().filter(c => c.uid === uid && normDoc(c.category) === normDoc(category));
+  function commentFixedAt(c){
+    const fl = filesFor((S && S.files && S.files[c.uid]) || [], c.category);
+    return fl.map(f => String(f.lastModifiedDateTime || '')).filter(x => x > String(c.at || '')).sort().pop() || '';
+  }
+  const openCommentDocs = uid => docComments().filter(c => c.uid === uid && !commentFixedAt(c)).map(c => c.category).filter((x, n, a) => a.indexOf(x) === n);
+  function commentsHtml(uid, category){
+    return commentsFor(uid, category).map(c => {
+      const fx = commentFixedAt(c);
+      return fx ? '<div style="font-size:11px;color:#6b7280;margin-top:4px;">Level 3 comment (' + esc(String(c.at).slice(0, 10)) + '): ' + esc(c.text) + ' — BD uploaded a new file on ' + esc(fx.slice(0, 10)) + '</div>'
+        : '<div style="font-size:12px;color:#b3261e;margin-top:4px;border-left:3px solid #b3261e;padding-left:6px;white-space:pre-wrap;"><b>Level 3 comment (' + esc(String(c.at).slice(0, 10)) + (c.by ? ' · ' + esc(c.by) : '') + '):</b> ' + esc(c.text) + '<br><i>BD: please correct this document and upload the right file.</i></div>';
+    }).join('');
+  }
+  async function commentToBd(card, i, d){
+    if(!S || !canCheckDocs(S.group)) return;
+    const c = setupOf(S.group, i), category = checklist(c)[d], uid = card.dataset.uid, code = 'SRE_' + c.short + c.num;
+    const text = prompt('Comment to BD about "' + category + '" (' + code + ')\n\nWhat is wrong? BD sees this under the document, gets an email, and can replace the file. A Checked tick on this document is removed so BD can change it.', '');
+    if(text === null) return;
+    if(!text.trim()){ ropsShowStatus('adocs-status', 'A comment is required so BD knows what to fix.', false); return; }
+    await change('Sending comment to BD…', async () => {
+      const live = await readManifestRaw(S.folder, S.store);
+      const at = new Date().toISOString(), by = currentAccount.username;
+      const comments = (live.docComments || []).concat([{ uid, code, category, text: text.trim(), at, by }]);
+      const events = (live.events || []).concat([{ at, by, text: 'Level 3 comment on ' + code + ' · ' + category + ': ' + text.trim() }]);
+      const checks = live.checks || {};
+      let unticked = false;
+      if(checks[uid]){ Object.keys(checks[uid]).forEach(k => { if(normDoc(k) === normDoc(category)){ delete checks[uid][k]; unticked = true; } }); if(!Object.keys(checks[uid]).length) delete checks[uid]; }
+      if(unticked) events.push({ at, by, text: category + ' unticked (Checked removed) on ' + code });
+      S.manifest.docComments = comments; S.manifest.events = events; S.manifest.checks = checks;
+      await writeManifest(true);
+      try{
+        const to = bdInChargeEmail(bdNameOfGroup(S.group));
+        if(to) await sendMailGraph([to], 'Document needs correcting — ' + S.assetId + ' ' + code, '<p>Level 3 has a comment on <b>' + esc(category) + '</b> for <b>' + esc(code) + '</b> (' + esc(S.assetId) + '):</p><p style="white-space:pre-wrap;">' + esc(text.trim()) + '</p><p>Please open the Asset tab › Document Checklist, correct the document and upload the right file.</p>');
+      }catch(err){ console.warn('Comment email not sent', err); }
+      return 'Comment sent to BD for ' + category + (unticked ? '; the Checked tick was removed so BD can change it.' : '.');
+    }, { allow: canCheckDocs });
+  }
   async function toggleCheck(card, d, on){
     const i = Number(card.dataset.i), uid = card.dataset.uid, category = checklist(setupOf(S.group, i))[d];
     await change(on ? 'Saving…' : 'Removing the tick…', async () => {
@@ -23831,6 +23870,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
       if(on){ checks[uid] = checks[uid] || {}; checks[uid][category] = { at: new Date().toISOString(), by: currentAccount.username }; }
       else if(checks[uid]){ delete checks[uid][category]; if(!Object.keys(checks[uid]).length) delete checks[uid]; }
       S.manifest.checks = checks;
+      if(m.docComments) S.manifest.docComments = m.docComments;
+      { const cc = setupOf(S.group, i); S.manifest.events = (m.events || []).concat([{ at: new Date().toISOString(), by: currentAccount.username, text: category + (on ? ' ticked as Checked' : ' unticked (Checked removed)') + ' on SRE_' + cc.short + cc.num }]); }
       await writeManifest(true);
       return on ? category + ' marked as checked. BD can no longer change it.' : category + ' unticked. BD can change it again.';
     }, { allow: canCheckDocs });
@@ -23881,8 +23922,9 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const action = editableCat && have.length < max
         ? '<button type="button" class="secondary small-btn" data-pick="' + d + '">' + (ropsIsSf02Category(category) ? 'Upload filled PDF' : 'Add file') + '</button><input class="rops-hidden-file" type="file" data-input="' + d + '"' + accept + (max === 1 ? '' : ' multiple') + '>' : '';
       const tick = canTick ? '<label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;cursor:pointer;" title="Level 3: tick once you have reviewed this document. BD can then no longer change it."><input type="checkbox" data-chk="' + d + '"' + (chk ? ' checked' : '') + '> Checked</label>' : '';
+      const cmtBtn = canCheckDocs(g) && have.length ? '<button type="button" class="secondary small-btn" data-cmt="' + d + '" title="Level 3: the document is wrong? Send a comment to BD so BD can correct it.">Comment to BD</button>' : '';
       const chkNote = chk ? '<div style="font-size:11px;color:#1f7a4d;margin-top:4px;">✓ Checked by ' + esc(chk.by || '') + ' on ' + esc(String(chk.at || '').slice(0, 10)) + (editable ? ' · locked' : '') + '</div>' : '';
-      return '<div class="rops-required-row"><div><div class="rops-doc-name">' + esc(category) + extra + '</div>' + rows + '</div><div>' + status + chkNote + '</div><div class="rops-doc-actions">' + action + tick + '</div></div>';
+      return '<div class="rops-required-row"><div><div class="rops-doc-name">' + esc(category) + extra + '</div>' + rows + '</div><div>' + status + chkNote + commentsHtml(uid, category) + '</div><div class="rops-doc-actions">' + action + cmtBtn + tick + '</div></div>';
     }).join('') + '</div>' + detailsHtml(g, i, editable) + '</div>';
     return html;
   }
@@ -24034,7 +24076,16 @@ function appxOpenEditor(g, assetId, onUse, opts){
       return '<div style="display:flex;align-items:flex-start;gap:10px;margin:6px 0;"><span style="flex:none;width:20px;height:20px;border-radius:50%;background:' + c + ';color:#fff;font-size:12px;text-align:center;line-height:20px;">' + (s.done ? '✓' : (i + 1)) + '</span><span><strong>' + esc(s.t) + '</strong>' + (s.d ? ' <span class="card-note" style="margin:0;">' + d(s.d) + '</span>' : '') + (s.wait ? ' <span class="card-note" style="margin:0;color:#ed6c02;">— waiting for BD to complete and submit the documents</span>' : '') + (s.n ? '<div class="card-note" style="margin:2px 0 0;white-space:pre-wrap;">' + esc(s.n) + '</div>' : '') + '</span></div>';
     };
     const window_ = !l1 ? 'Upload opens when Level 1 approves.' : (sub ? 'Upload window closed on ' + d(sub) + ' (documents submitted).' : 'Upload window open since ' + d(l1) + ' and stays open until the documents are submitted.');
-    return '<div class="card"><h3 style="margin-top:0;">Timeline</h3><p class="card-note" style="margin-top:0;">' + window_ + ' Level 3 is only triggered after Level 2 has approved and the documents are complete.</p>' + steps.map(row).join('') + '</div>';
+    const ev = [];
+    if(S && S.manifest){
+      (S.manifest.events || []).forEach(e => ev.push({ at: e.at, by: e.by, text: e.text }));
+      if(S.manifest.returned) ev.push({ at: S.manifest.returned.at, by: S.manifest.returned.by, text: 'Documents sent back to BD by Level 3: ' + (S.manifest.returned.comment || '') });
+      if(S.signoff && S.signoff.signed && S.signoff.signoff) ev.push({ at: S.signoff.signoff.at, by: S.signoff.signoff.by, text: 'Documents signed off' });
+      docComments().forEach(c => { const fx = commentFixedAt(c); if(fx) ev.push({ at: fx, by: 'BD', text: 'BD uploaded a new file for ' + (c.code || '') + ' · ' + c.category + ' after the Level 3 comment' }); });
+    }
+    ev.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+    const log = ev.length ? '<h4 style="margin:12px 0 4px;">Activity log</h4>' + ev.map(e => '<div style="font-size:12px;margin:3px 0;white-space:pre-wrap;"><span class="card-note" style="margin:0;">' + esc(String(e.at || '').slice(0, 16).replace('T', ' ')) + (e.by ? ' · ' + esc(e.by) : '') + '</span> — ' + esc(e.text) + '</div>').join('') : '';
+    return '<div class="card"><h3 style="margin-top:0;">Timeline</h3><p class="card-note" style="margin-top:0;">' + window_ + ' Level 3 is only triggered after Level 2 has approved and the documents are complete.</p>' + steps.map(row).join('') + log + '</div>';
   }
 
   function render(){
@@ -24067,7 +24118,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     html += appendixHtml(g, status, editable);
     html += g.rows.map((r, i) => deviceHtml(g, i, editable)).join('');
     if(editable){
-      const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]).concat(detailsMissing(g, i).length ? ['check and save Device details (' + detailsMissing(g, i).join(', ') + ')'] : []) })).filter(x => x.miss.length);
+      const incomplete = g.rows.map((r, i) => ({ i, miss: missingFor(setupOf(g, i), S.files[uidOf(g, i)]).concat(detailsMissing(g, i).length ? ['check and save Device details (' + detailsMissing(g, i).join(', ') + ')'] : []).concat(openCommentDocs(uidOf(g, i)).length ? ['correct the documents Level 3 commented on (' + openCommentDocs(uidOf(g, i)).join(', ') + ')'] : []) })).filter(x => x.miss.length);
       const dup = duplicateCodes(g);
       const ret = S.manifest && S.manifest.returned;
       const changedSince = ret ? Object.keys(S.files || {}).some(k => (S.files[k] || []).some(f => String(f.lastModifiedDateTime || '') > String(ret.at || ''))) : true;
@@ -24841,6 +24892,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
       S.files = await loadFiles(g, S.folder, S.manifest, S.store);
       const bad = g.rows.some((r, i) => missingFor(setupOf(g, i), S.files[uidOf(g, i)]).length) || duplicateCodes(g).length;
       const dm = g.rows.map((r, i) => detailsMissing(g, i)).findIndex(x => x.length);
+      const oc = g.rows.findIndex((r, i) => openCommentDocs(uidOf(g, i)).length);
+      if(oc >= 0) throw new Error('Device ' + (oc + 1) + ': correct the documents Level 3 commented on (' + openCommentDocs(uidOf(g, oc)).join(', ') + ') first.');
       if(dm >= 0) throw new Error('Device ' + (dm + 1) + ': check and save the Device details first (' + detailsMissing(g, dm).join(', ') + ').');
       if(bad) throw new Error('Some required documents are still missing.');
       if(S.manifest.appendix && S.manifest.appendix.status === 'sent') throw new Error('Upload the signed asset appendix first.');
@@ -25021,6 +25074,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(!dir) return out;
     const m = await readManifest(dir.name, st);
     out.started = !!m.details; out.submitted = !!m.submission;
+    out.codes = g.rows.map((r0, i) => { const c0 = setupFrom(m, g, i); return codeValid(c0) ? c0.short + '_' + c0.num : ''; }).filter(Boolean).join(', ');
     if(m.appendix) out.appx = m.appendix.status === 'sent' ? 'With BD to sign' : 'Signed, uploaded';
     const c = await readCheck(dir.name, st);
     if(c){ const n = { Match:0, Mismatch:0, "Can't read":0, 'Not uploaded yet':0 }; (c.devices || []).forEach(d => (d.items || []).forEach(it => { if(it.result in n) n[it.result]++; })); out.n = n; out.checkedAt = c.checkedAt; }
@@ -25038,7 +25092,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       so = esc(info.so || '—'); appx = esc(info.appx || '—');
     }
     return '<tr data-id="' + esc(g.assetId) + '"><td>' + esc(g.assetId) + '</td><td>' + esc(assetCounterparty(g)) + '</td><td>' + esc(bd) + '</td><td>' + esc(status) + '</td>' +
-      '<td>' + 'Signed first' + '</td><td>' + docs + '</td><td>' + chk + '</td><td>' + so + '</td><td>' + appx + '</td>' +
+      '<td>' + (info ? esc(info.codes || '—') : '…') + '</td><td>' + docs + '</td><td>' + chk + '</td><td>' + so + '</td><td>' + appx + '</td>' +
       '<td><button type="button" class="small-btn" data-open="' + esc(g.assetId) + '">Open</button></td></tr>';
   }
   function reviewAttention(g, info){
@@ -25057,7 +25111,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const order = BADGE_STATUSES();
     groups.sort((a, b) => order.indexOf(assetGroupStatus(a)) - order.indexOf(assetGroupStatus(b)) || String(a.assetId).localeCompare(String(b.assetId)));
     $('adrv-count').textContent = groups.length + ' agreement(s)';
-    body.innerHTML = groups.length ? '<table class="adocs-check"><thead><tr><th>Asset ID</th><th>Company</th><th>BD</th><th>Status</th><th>Route</th><th>Documents</th><th>Check</th><th>Sign-off</th><th>Appendix</th><th></th></tr></thead><tbody>' + groups.map(g => reviewRowHtml(g, reviewCache[g.assetId])).join('') + '</tbody></table>' : '<p class="card-note">Nothing in the documents stage.</p>';
+    body.innerHTML = groups.length ? '<table class="adocs-check"><thead><tr><th>Asset ID</th><th>Company</th><th>BD</th><th>Status</th><th>Shortform_No.</th><th>Documents</th><th>Check</th><th>Sign-off</th><th>Appendix</th><th></th></tr></thead><tbody>' + groups.map(g => reviewRowHtml(g, reviewCache[g.assetId])).join('') + '</tbody></table>' : '<p class="card-note">Nothing in the documents stage.</p>';
   }
   async function reviewLoad(force){
     if(!$('adrv-body')) return;
@@ -25176,7 +25230,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
     if(b.id === 'adocs-unsign'){ setSignoff(false); return; }
     const card = b.closest('.adocs-device'); if(!card || busy) return;
     const i = Number(card.dataset.i), c = setupOf(S.group, i), docs = checklist(c);
-    if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
+    if(b.dataset.cmt !== undefined) commentToBd(card, i, Number(b.dataset.cmt));
+    else if(b.dataset.pick !== undefined) card.querySelector('[data-input="' + b.dataset.pick + '"]').click();
     else if(b.dataset.link) linkOpen(card);
     else if(b.dataset.use !== undefined) useFound(card, i, Number(b.dataset.use));
     else if(b.dataset.usediff){ const uid2 = card.dataset.uid, k2 = b.dataset.usediff, d2 = S.diff && S.diff[uid2] && S.diff[uid2][k2]; if(d2){ S.draft = S.draft || {}; (S.draft[uid2] = S.draft[uid2] || {})[k2] = d2.v; render(); } }
