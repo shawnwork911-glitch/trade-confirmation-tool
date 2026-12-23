@@ -1122,6 +1122,9 @@ html.desk-nav-hidden #main-tabs{transform:translateX(-100%);visibility:hidden;}
   .rops-progress{font-size:12px;font-weight:600;}
   .rops-required-row{display:grid;grid-template-columns:minmax(220px,1fr) 120px minmax(170px,240px);gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--border);}
   .rops-required-row:last-child{border-bottom:0;}
+  .adocs-rr{grid-template-columns:minmax(200px,1fr) minmax(220px,1.2fr) 100px minmax(170px,230px);align-items:start;}
+  .adocs-mid{min-width:0;}
+  @media(max-width:900px){.adocs-rr{grid-template-columns:1fr;}}
   .rops-doc-name{font-size:12px;font-weight:600;word-break:break-word;}
   .rops-doc-file{font-size:11px;color:var(--text-secondary);word-break:break-all;margin-top:3px;}
   .rops-doc-status{font-size:11px;font-weight:600;}
@@ -24125,6 +24128,24 @@ function appxOpenEditor(g, assetId, onUse, opts){
       return text ? 'Remark saved for ' + category + '. It counts as complete; Level 2 and Level 3 can see the reason.' : 'Remark removed.';
     });
   }
+  /* No Submit button any more: once Level 3 has ticked Checked on every uploaded document (and nothing else is outstanding), the documents are submitted automatically. */
+  function docsReadyToAdvance(){
+    const g = S && S.group; if(!g || !S.manifest) return false;
+    if(![STATUS_PENDING_DOCS, STATUS_REVERTED_2, STATUS_PENDING_2].includes(assetGroupStatus(g))) return false;
+    if(S.manifest.submission && S.manifest.submission.submittedAt && !S.manifest.returned) return false;
+    if(duplicateCodes(g).length) return false;
+    if(S.manifest.appendix && S.manifest.appendix.status === 'sent') return false;
+    if(S.manifest.returned){
+      const ra = String(S.manifest.returned.at || '');
+      if(!Object.keys(S.files || {}).some(k => (S.files[k] || []).some(f => String(f.lastModifiedDateTime || '') > ra))) return false;
+    }
+    return g.rows.every((r, i) => {
+      const uid = uidOf(g, i), c = setupOf(g, i), files = (S.files || {})[uid] || [];
+      if(!codeValid(c) || c.stale) return false;
+      if(missingFor(c, files, uid).length || detailsMissing(g, i).length || openCommentDocs(uid).length) return false;
+      return checklist(c).every(d => !filesFor(files, d).length || checkOf(S.manifest, uid, d));
+    });
+  }
   async function toggleCheck(card, d, on){
     const i = Number(card.dataset.i), uid = card.dataset.uid, category = checklist(setupOf(S.group, i))[d];
     await change(on ? 'Saving…' : 'Removing the tick…', async () => {
@@ -24138,6 +24159,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       await writeManifest(true);
       return on ? category + ' marked as checked. BD can no longer change it.' : category + ' unticked. BD can change it again.';
     }, { allow: canCheckDocs });
+    if(on && docsReadyToAdvance()) await submitForLevel2(true);
   }
   function deviceHtml(g, i, editable){
     const uid = uidOf(g, i), c = setupOf(g, i), files = S.files[uid] || [], docs = checklist(c);
@@ -24194,35 +24216,35 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const tick = canTick ? '<label style="display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;cursor:pointer;" title="Level 3: tick once you have reviewed this document. BD can then no longer change it."><input type="checkbox" data-chk="' + d + '"' + (chk ? ' checked' : '') + '> Checked</label>' : '';
       const cmtBtn = canCheckDocs(g) && have.length ? '<button type="button" class="secondary small-btn" data-cmt="' + d + '" title="Level 3: the document is wrong? Send a comment to BD so BD can correct it.">Comment to BD</button>' : '';
       const chkNote = chk ? '<div style="font-size:11px;color:#1f7a4d;margin-top:4px;">✓ Checked by ' + esc(chk.by || '') + ' on ' + esc(String(chk.at || '').slice(0, 10)) + (editable ? ' · locked' : '') + '</div>' : '';
-      return '<div class="rops-required-row"><div><div class="rops-doc-name">' + esc(docLabel(category)) + extra + '</div>' + rows + rmkHtml + '</div><div>' + status + chkNote + commentsHtml(uid, category) + '</div><div class="rops-doc-actions">' + action + cmtBtn + tick + '</div></div>';
+      const ci = docCheckInfo(uid, category);
+      const mid = '<div class="adocs-mid">' + (ci ? '<span class="adocs-res ' + ci.rc + '">' + esc(ci.res) + '</span><div style="font-size:12px;margin-top:4px;">' + esc(ci.note) + '</div>' : '') + '</div>';
+      return '<div class="rops-required-row adocs-rr"><div><div class="rops-doc-name">' + esc(docLabel(category)) + extra + '</div>' + rows + rmkHtml + '</div>' + mid + '<div>' + status + chkNote + commentsHtml(uid, category) + '</div><div class="rops-doc-actions">' + action + cmtBtn + tick + '</div></div>';
     })) + '</div>' + detailsHtml(g, i, editable) + '</div>';
     return html;
   }
-  /* Results of the daily check. Advisory only. All text comes from a file, so escape it. */
+  /* Results of the daily check. Advisory only. All text comes from a file, so escape it.
+     The result and note are shown inside each document row (middle column); this is only the header note. */
+  function docCheckInfo(uid, category){
+    const c = S.check; if(!c || !S.manifest.details) return null;
+    const i = S.group.rows.findIndex((r0, n) => uidOf(S.group, n) === uid); if(i < 0) return null;
+    const c0 = setupOf(S.group, i); if(!codeValid(c0)) return null;
+    const dev = (c.devices || []).find(d => d.code === 'SRE_' + c0.short + c0.num); if(!dev) return null;
+    const it = (dev.items || []).find(x => normDoc(x.document) === normDoc(category)); if(!it) return null;
+    if(checkOf(S.manifest, uid, category)) return null;   // Level 3 has ticked it: the automated result is no longer shown
+    const cls = { 'Match':'ok', 'Mismatch':'bad', "Can't read":'warn', 'Not uploaded yet':'warn' };
+    let res = it.result, note = it.note, rc = cls[it.result] || 'warn';
+    const fl = filesFor((S.files && S.files[uid]) || [], category);
+    const newer = fl.some(f => String(f.lastModifiedDateTime || '') > String(c.checkedAt || ''));
+    if(fl.length && (it.result === 'Not uploaded yet' || newer)){ res = it.result === 'Not uploaded yet' ? 'Uploaded, not checked yet' : it.result + ' (older file)'; rc = 'warn'; note = 'This file was uploaded after the last automated check (' + String(c.checkedAt || '').slice(0, 16).replace('T', ' ') + '). It is checked on the next run; open the file to verify it meanwhile.'; }
+    return { res, rc, note };
+  }
   function checkHtml(){
     const c = S.check;
     if(!S.manifest.details) return '';
-    let body;
-    if(!c) body = '<p class="card-note" style="margin:0;">Not checked yet. The check runs on weekday mornings and also covers documents that are only partly uploaded.</p>';
-    else{
-      const cls = { 'Match':'ok', 'Mismatch':'bad', "Can't read":'warn', 'Not uploaded yet':'warn' };
-      const codeUid = {}; S.group.rows.forEach((r0, n) => { const c0 = setupOf(S.group, n); if(codeValid(c0)) codeUid['SRE_' + c0.short + c0.num] = uidOf(S.group, n); });
-      let hidden = 0;
-      const rows = (c.devices || []).map(d => (d.items || []).filter(it => { const u = codeUid[d.code], ch = u && S.manifest.checks && S.manifest.checks[u]; if(ch && Object.keys(ch).some(k => normDoc(k) === normDoc(it.document))){ hidden++; return false; } return true; }).map(it => {
-        let res = it.result, note = it.note, rc = cls[it.result] || 'warn';
-        const u = codeUid[d.code], dev = S.group.rows.findIndex((r0, n) => uidOf(S.group, n) === u);
-        if(u && dev >= 0){
-          const cat = checklist(setupOf(S.group, dev)).find(k => normDoc(k) === normDoc(it.document));
-          const fl = cat ? filesFor((S.files && S.files[u]) || [], cat) : [];
-          const newer = fl.some(f => String(f.lastModifiedDateTime || '') > String(c.checkedAt || ''));
-          if(fl.length && (it.result === 'Not uploaded yet' || newer)){ res = it.result === 'Not uploaded yet' ? 'Uploaded, not checked yet' : it.result + ' (older file)'; rc = 'warn'; note = 'This file was uploaded after the last automated check (' + String(c.checkedAt || '').slice(0, 16).replace('T', ' ') + '). It is checked on the next run; open the file to verify it meanwhile.'; }
-        }
-        return '<tr><td>' + esc(d.code) + '</td><td>' + esc(docLabel(it.document)) + '</td><td><span class="adocs-res ' + rc + '">' + esc(res) + '</span></td><td>' + esc(note) + '</td></tr>'; }).join('')).join('');
-      body = '<p class="card-note" style="margin-top:0;">Checked ' + esc(String(c.checkedAt || '').slice(0, 16).replace('T', ' ')) + ' by the automated check. It can be wrong: open the file before relying on a result.</p>' +
-        (hidden ? '<p class="card-note">' + hidden + ' document result(s) are hidden because Level 3 has marked those documents as checked.</p>' : '') + (rows ? '<div style="overflow-x:auto;"><table class="adocs-check"><thead><tr><th>Device</th><th>Document</th><th>Result</th><th>Note</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p class="card-note" style="margin:0;">Nothing left to show: every checked document is hidden.</p>');
-    }
     delete badgeCache[S.assetId];
-    return '<div class="card" id="adocs-check"><h3 style="margin-top:0;">Document check</h3>' + body + '</div>';
+    return '<div class="card" id="adocs-check" style="padding:8px 14px;"><p class="card-note" style="margin:0;">' + (c
+      ? 'Document check: last run ' + esc(String(c.checkedAt || '').slice(0, 16).replace('T', ' ')) + ' by the automated check, shown next to each document. It can be wrong: open the file before relying on a result.'
+      : 'Document check: not run yet. It runs on weekday mornings and also covers documents that are only partly uploaded.') + '</p></div>';
   }
 
   /* Timeline: from Level 1 approval (uploads open) to Level 3 being triggered. */
@@ -24324,7 +24346,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       return 'Update saved.';
     }, { allow: canAddL2Update });
   }
-  function timelineHtml(g, status){
+  function timelineHtml(g, status, part){
     const v = g.rows[0].values[0], mc = g.mc;
     const d = x => { const t = String(x || '').trim(); return t ? esc(t.slice(0, 10)) : ''; };
     const l1 = String(v[mc.approvedDate1] || '').trim(), l2 = String(v[mc.approvedDate2] || '').trim();
@@ -24333,10 +24355,10 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const l3done = String(v[mc.approvedDate3] || '').trim(), reg = (S && S.manifest && S.manifest.registered) || null;
     const l3 = atL3 ? (sub && l2 ? (sub > l2 ? sub : l2) : (sub || l2)) : '';
     const steps = [
-      { t:'Level 1 approved — BD can upload', d:l1, done:!!l1 }].concat(l2Updates().map(u => ({ t:'Level 2 update', d:u.at, cur:true, n:u.text }))).concat([
+      { t:'Level 1 approved — BD can upload', d:l1, done:!!l1 }].concat([
       { t:'BD uploads documents (Level 2 not held up)', d:'', done:!!sub, cur:!!l1 && !sub },
       { t:'Documents submitted', d:sub, done:!!sub },
-      { t:'Level 2 approved', d:l2, done:!!l2, cur:!!l1 && !l2 },
+      { t:'Level 2 approved', d:l2, done:!!l2, cur:!!l1 && !l2, n:(() => { const lu = l2Updates().slice(-1)[0]; return lu ? 'Latest Level 2 update (' + String(lu.at || '').slice(0, 16).replace('T', ' ') + (lu.by ? ' · ' + lu.by : '') + '):\n' + lu.text : ''; })() },
       { t:'Level 3 triggered', d:l3, done:atL3, cur:!atL3 && !!l2 && !sub, wait:!atL3 && !!l2 && !sub },
       { t:'Level 3 approved — Submitted to Ops', d:l3done, done:isAssetPostL3(status) },
       { t:'Registered (ticked by Ops)', d:reg ? reg.at : '', done:status === STATUS_REGISTERED, cur:status === STATUS_SUBMITTED || status === STATUS_APPROVED, n:reg && reg.by ? 'by ' + reg.by : '' }
@@ -24347,6 +24369,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     };
     const window_ = !l1 ? 'Upload opens when Level 1 approves.' : (sub ? 'Upload window closed on ' + d(sub) + ' (documents submitted).' : 'Upload window open since ' + d(l1) + ' and stays open until the documents are submitted.');
     const ev = [];
+    l2Updates().forEach(u => ev.push({ at: u.at, by: u.by, text: 'Level 2 update: ' + u.text }));
     if(S && S.manifest){
       (S.manifest.events || []).forEach(e => ev.push({ at: e.at, by: e.by, text: e.text }));
       if(S.manifest.returned) ev.push({ at: S.manifest.returned.at, by: S.manifest.returned.by, text: 'Documents sent back to BD by Level 3: ' + (S.manifest.returned.comment || '') });
@@ -24355,7 +24378,8 @@ function appxOpenEditor(g, assetId, onUse, opts){
     }
     ev.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
     const log = ev.length ? '<h4 style="margin:12px 0 4px;">Activity log</h4>' + ev.map(e => '<div style="font-size:12px;margin:3px 0;white-space:pre-wrap;"><span class="card-note" style="margin:0;">' + esc(String(e.at || '').slice(0, 16).replace('T', ' ')) + (e.by ? ' · ' + esc(e.by) : '') + '</span> — ' + esc(e.text) + '</div>').join('') : '';
-    return '<div class="card"><h3 style="margin-top:0;">Timeline</h3><p class="card-note" style="margin-top:0;">' + window_ + ' Level 3 is only triggered after Level 2 has approved and the documents are complete.</p>' + steps.map(row).join('') + log + '</div>';
+    if(part === 'log') return log ? '<div class="card">' + log.replace('margin:12px 0 4px', 'margin:0 0 4px') + '</div>' : '';
+    return '<div class="card"><h3 style="margin-top:0;">Timeline</h3><p class="card-note" style="margin-top:0;">' + window_ + ' Level 3 is only triggered after Level 2 has approved and the documents are complete.</p>' + steps.map(row).join('') + (l1 && canAddL2Update(g) ? '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;"><textarea id="adocs-l2u-text" rows="2" maxlength="1000" placeholder="Level 2 status update (e.g. under negotiation, waiting for counterparty signature)" style="min-width:260px;flex:1;"' + (busy ? ' disabled' : '') + '></textarea><button type="button" id="adocs-l2u-add"' + (busy ? ' disabled' : '') + '>Add update</button></div>' : '') + '</div>';
   }
 
   function render(){
@@ -24372,7 +24396,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     else if(status === STATUS_PENDING_2) note = S.manifest && S.manifest.submission ? 'Documents submitted. Level 2 can approve at any time; Level 3 is triggered once Level 2 has approved.' : 'Level 1 has approved. You can upload the documents now; this does not hold up Level 2. If they are not complete when Level 2 approves, Level 3 waits until you submit them.';
     else if(status === STATUS_REVERTED_2) note = 'Level 2 sent this back: ' + (v[g.mc.rejectReason] || '(no comment)') + ' Fix the documents and submit again, or use “Edit & resend” if the agreement details are wrong.';
     else note = 'Status: ' + status + '. Documents are read-only.';
-    let html = bulk + '<div class="card"><p class="card-note" style="margin:0;white-space:pre-wrap;">' + esc(note) + '</p></div>' + timelineHtml(g, status) + registerCardHtml(g, status) + l2UpdateCardHtml(g);
+    let html = bulk + '<div class="card"><p class="card-note" style="margin:0;white-space:pre-wrap;">' + esc(note) + '</p></div>' + timelineHtml(g, status) + registerCardHtml(g, status);
     html += checkHtml();
     if(status === gateStage(g) && S.signoff){
       const so = S.signoff, nxt = 'Level 3';
@@ -24393,13 +24417,13 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const ret = S.manifest && S.manifest.returned;
       const changedSince = ret ? Object.keys(S.files || {}).some(k => (S.files[k] || []).some(f => String(f.lastModifiedDateTime || '') > String(ret.at || ''))) : true;
       const problems = (ret && !changedSince ? ['Level 3 sent the documents back: upload or replace the documents they asked for'] : []).concat(incomplete.map(x => 'Device ' + (x.i + 1) + ': ' + x.miss.join(', '))).concat(dup.length ? ['Two devices use the same code: ' + dup.join(', ')] : []).concat(S.manifest.appendix && S.manifest.appendix.status === 'sent' ? [S.manifest.appendix.byBd ? 'Signed addendum appendix not uploaded yet' : 'Signed asset appendix not uploaded yet'] : []);
-      html += '<div class="card">' + (problems.length ? '<p class="card-note" style="margin-top:0;white-space:pre-wrap;">Still needed before Level 3 is triggered:\n' + esc(problems.join('\n')) + '</p>' : '<p class="card-note" style="margin-top:0;">All required documents are uploaded.</p>') +
-        '<button type="button" id="adocs-submit"' + (problems.length || busy ? ' disabled' : '') + '>' + 'Submit documents' + '</button></div>';
+      html += '<div class="card">' + (problems.length ? '<p class="card-note" style="margin-top:0;white-space:pre-wrap;">Still needed before Level 3 is triggered:\n' + esc(problems.join('\n')) + '</p>' : '<p class="card-note" style="margin-top:0;">All required documents are uploaded. Level 3 now checks them; once Level 3 has ticked Checked on every document, the agreement moves on automatically. There is nothing to submit.</p>') + '</div>';
     }
     if(canReopen(g)){
       html += '<div class="card"><p class="card-note" style="margin-top:0;">Documents or details missing? Send this back to BD to fill in the setup and upload the files again. At Pending Level 2 this only reopens the documents (Level 2 is not held up); at Pending Level 3 it returns to Pending Documents.</p>' +
         '<button type="button" class="secondary" id="adocs-reopen"' + (busy ? ' disabled' : '') + '>Reopen for BD documents</button></div>';
     }
+    html += timelineHtml(g, status, 'log');
     body.innerHTML = html;
   }
   async function open(assetId){
@@ -25276,11 +25300,11 @@ function appxOpenEditor(g, assetId, onUse, opts){
         '<p><a href="' + link + '">Open the document checklist</a></p>');
     }catch(err){ console.error('Appendix email failed', err); }
   };
-  async function submitForLevel2(){
+  async function submitForLevel2(auto){
     const l2Done = !!String(S.group.rows[0].values[0][S.group.mc.approvedBy2] || '').trim();
     const stayAtL2 = assetGroupStatus(S.group) === STATUS_PENDING_2;
     const toStatus = stayAtL2 ? STATUS_PENDING_2 : (l2Done ? STATUS_PENDING_3 : STATUS_PENDING_2), toLabel = toStatus === STATUS_PENDING_3 ? 'Level 3' : 'Level 2';
-    if(!confirm(stayAtL2 ? 'Submit the documents of Asset ID ' + S.assetId + '?\n\nLevel 2 approval is not held up. Once Level 2 approves, it goes to Level 3 straight away because the documents are complete.\n\nDocuments become read-only once submitted.' : 'Submit the documents of Asset ID ' + S.assetId + '?\n\nThe documents need no approval. ' + (toStatus === STATUS_PENDING_3 ? 'It goes straight to Level 3.' : 'Level 2 still approves the signed agreement; once it does, it goes to Level 3 straight away because the documents are complete.') + '\n\nDocuments become read-only once submitted.')) return;
+    if(!auto && !confirm(stayAtL2 ? 'Submit the documents of Asset ID ' + S.assetId + '?\n\nLevel 2 approval is not held up. Once Level 2 approves, it goes to Level 3 straight away because the documents are complete.\n\nDocuments become read-only once submitted.' : 'Submit the documents of Asset ID ' + S.assetId + '?\n\nThe documents need no approval. ' + (toStatus === STATUS_PENDING_3 ? 'It goes straight to Level 3.' : 'Level 2 still approves the signed agreement; once it does, it goes to Level 3 straight away because the documents are complete.') + '\n\nDocuments become read-only once submitted.')) return;
     let submitted = false;
     await change('Checking documents…', async () => {
       const g = S.group, fromStatus = assetGroupStatus(g);
