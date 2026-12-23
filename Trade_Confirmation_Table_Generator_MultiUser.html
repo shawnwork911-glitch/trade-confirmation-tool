@@ -25650,7 +25650,10 @@ function appxOpenEditor(g, assetId, onUse, opts){
       $('od-f-registrant').value = 'Saxon Renewable Energy Sdn Bhd';
       $('od-f-asset').value = 'SRE_' + c.short + c.num;
       $('od-f-granting').value = c.company;
-      $('od-f-start').value = val(S.group, i, 'recIssuanceStart').slice(0, 10);
+      $('od-f-decl').value = toDateInputValue(val(S.group, i, 'agreementStart'));
+      $('od-f-start').value = toDateInputValue(val(S.group, i, 'recIssuanceStart'));
+      const endIso = toDateInputValue(val(S.group, i, 'recIssuanceEnd'));
+      $('od-f-end').value = (endIso && window.confirm('Fill the End Date with the device REC Issuance end date (' + endIso.split('-').reverse().join('/') + ')?\n\nOK = fill it in.\nCancel = leave it empty, so the form reads "until further notice".')) ? endIso : '';
       $('od-manual-panel').scrollIntoView({ behavior:'smooth', block:'start' });
     }
   });
