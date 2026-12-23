@@ -9755,7 +9755,7 @@ function renderHistoryTable(el, groups, opts){
         ' <span class="box-toggle-hint">(click to view)</span></summary>' +
         (needUpdate && canAct ? '<div style="margin-top:4px;"><strong style="color:#8a2d1f;">An update is required before this deal can be approved.</strong> This deal has waited more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval.</div>' : '') +
         listHtml + controls +
-        (canAct && rowSourceTable !== CC_LOG_TABLE_NAME ? '<div style="margin-top:8px;"><button type="button" class="secondary agr-gen-btn" style="padding:4px 10px;font-size:12px;" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'" data-role="'+escapeHtml(roleFromOrderType(v[MC.supplyDemand]))+'" data-entity="'+escapeHtml(v[MC.entity]||'')+'" data-company="'+escapeHtml(v[MC.company]||'')+'" data-date="'+escapeHtml(v[MC.agreementDate]||'')+'" data-currency="'+escapeHtml(v[MC.currency]||'')+'" data-mode="'+(String(v[MC.supplyDemand]||'').indexOf('(R)')>=0?'Redemption':'Transfer')+'" data-products="'+escapeHtml(JSON.stringify(g.rows.map(r=>{const x=r.values[0]; const up=z=>String(z||'').toUpperCase(); return {registry:registryDisplayName(x[MC.registry]), country:(countryFullName(x[MC.country])||x[MC.country]||''), tech:(techFullName(x[MC.tech])||x[MC.tech]||''), volume:x[MC.volume]||'', currency:x[MC.currency]||'', period:up(x[MC.vFromMM])+' '+(x[MC.vFromYY]||'')+' – '+up(x[MC.vToMM])+' '+(x[MC.vToYY]||''), dates:fmtDateOrdinalStored(x[MC.deliveryStart])+' – '+fmtDateOrdinalStored(x[MC.deliveryEnd]), price:(x[MC.currency]||'')+' '+(x[MC.unitPrice]||'')+' for 1 (one) Certificate'};})))+'">📄 Generate agreement (Single Trade)</button> <span class="l2-update-meta">Fills page 1, the Individual Contract and the signature names of the MY / SG template for you to download and share.</span></div>' : '') +
+        (canAct && rowSourceTable !== CC_LOG_TABLE_NAME ? '<div style="margin-top:8px;"><button type="button" class="secondary agr-gen-btn" style="padding:4px 10px;font-size:12px;" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'" data-role="'+escapeHtml(roleFromOrderType(v[MC.supplyDemand]))+'" data-entity="'+escapeHtml(v[MC.entity]||'')+'" data-company="'+escapeHtml(v[MC.company]||'').replace(/"/g,'&quot;')+'" data-date="'+escapeHtml(v[MC.agreementDate]||'')+'" data-currency="'+escapeHtml(v[MC.currency]||'')+'" data-mode="'+(String(v[MC.supplyDemand]||'').indexOf('(R)')>=0?'Redemption':'Transfer')+'" data-products="'+encodeURIComponent(JSON.stringify(g.rows.map(r=>{const x=r.values[0]; const up=z=>String(z||'').toUpperCase(); return {registry:registryDisplayName(x[MC.registry]), country:(countryFullName(x[MC.country])||x[MC.country]||''), tech:(techFullName(x[MC.tech])||x[MC.tech]||''), volume:x[MC.volume]||'', currency:x[MC.currency]||'', period:up(x[MC.vFromMM])+' '+(x[MC.vFromYY]||'')+' – '+up(x[MC.vToMM])+' '+(x[MC.vToYY]||''), dates:fmtDateOrdinalStored(x[MC.deliveryStart])+' – '+fmtDateOrdinalStored(x[MC.deliveryEnd]), price:(x[MC.currency]||'')+' '+(x[MC.unitPrice]||'')+' for 1 (one) Certificate'};})))+'">📄 Generate agreement (Single Trade)</button> <span class="l2-update-meta">Fills page 1, the Individual Contract and the signature names of the MY / SG template for you to download and share.</span></div>' : '') +
         '</details></td></tr>';
     } else if(status === STATUS_PENDING_2 && (l2Delay || isL2Overdue(v, status))){
       const waitDays = l2WaitingDays(v);
@@ -21443,14 +21443,15 @@ function agrFillRest(p2, o){
     else if(h === '' && cs.length >= 3 && /^account no/i.test(agrCellText(cs[1])) && o.buyerRegistry) agrSetCell(lastCell(r), o.buyerRegistry);
   }));
   const fillBlocks = (tables, startNo, isConf) => {
-    if(!tables.length || !o.products.length) return startNo;
+    if(!tables.length) return startNo;
+    const prods = o.products.length ? o.products : [{ registry:'', country:'', period:'', tech:'', volume:'', dates:'', price:'' }];
     const blocks = [];
     tables.forEach(t => { let cur = null; rowsOf(t).forEach(r => { const h = t0(r);
       if(/^\d+\.\s*Product\s*\d+/i.test(h)){ cur = { rows: [r] }; blocks.push(cur); }
       else if(cur && h === '') cur.rows.push(r); else cur = null; }); });
     if(!blocks.length) return startNo;
     const proto = blocks[0].rows.map(r => r.cloneNode(true)), anchor = blocks[0].rows[0], parent = anchor.parentNode;
-    o.products.forEach((pr, i) => proto.forEach((pr0, ri) => {
+    prods.forEach((pr, i) => proto.forEach((pr0, ri) => {
       const r = pr0.cloneNode(true), cs = cellsOf(r);
       if(ri === 0) agrSetCell(cs[0], agrCellText(cs[0]).replace(/^\s*\d+(\.\s*Product\s*)\d+/i, (startNo + i) + '$1' + (i + 1)));
       if(cs.length >= 3){
@@ -21464,7 +21465,7 @@ function agrFillRest(p2, o){
     }));
     blocks.forEach(b => b.rows.forEach(r => r.parentNode && r.parentNode.removeChild(r)));
     tables.forEach(t => { if(!rowsOf(t).length && t.parentNode) t.parentNode.removeChild(t); });
-    return startNo + o.products.length;
+    return startNo + prods.length;
   };
   const next = fillBlocks(ic, 7, false);
   ic.forEach(t => { if(!t.parentNode) return; rowsOf(t).forEach(r => { if(/^\d+\.\s*Other/i.test(t0(r))) agrSetCell(cellsOf(r)[0], next + '. Other'); }); });
@@ -21526,7 +21527,7 @@ async function openAgrGen(btn){
       const idv = document.getElementById('agrgen-id').value.trim();
       agrSetCell(p2.idTc, idv);
       const rowVal = (T, norm) => { const i = T.rows.findIndex(r => r.norm === norm); return i < 0 ? '' : document.getElementById('agrgen-' + (T === cT ? 'cp' : 'sx') + '-' + i).value.trim(); };
-      let products = []; try{ products = JSON.parse(ds.products || '[]'); }catch(e){}
+      let products = []; try{ products = JSON.parse(decodeURIComponent(ds.products || '%5B%5D')); }catch(e){}
       agrFillRest(p2, { cpRole, saxRole, cpName: rowVal(cT, 'company') || ds.company || '', saxName: rowVal(sT, 'company'), dateText: dv ? new Date(dv + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '', mode: ds.mode || '', currency: (products[0] && products[0].currency) || ds.currency || '', buyerRegistry: rowVal(cpRole === 'Buyer' ? cT : sT, 'account no. of registry'), products });
       const outXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + new XMLSerializer().serializeToString(p2.doc).replace(/^\s*<\?xml[^>]*\?>\s*/, '');
       zip.file('word/document.xml', outXml);
