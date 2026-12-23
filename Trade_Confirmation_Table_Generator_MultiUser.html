@@ -9752,6 +9752,7 @@ function renderHistoryTable(el, groups, opts){
         ' <span class="box-toggle-hint">(click to view)</span></summary>' +
         (needUpdate && canAct ? '<div style="margin-top:4px;"><strong style="color:#8a2d1f;">An update is required before this deal can be approved.</strong> This deal has waited more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval.</div>' : '') +
         listHtml + controls +
+        (canAct && rowSourceTable !== CC_LOG_TABLE_NAME ? '<div style="margin-top:8px;"><button type="button" class="secondary agr-gen-btn" style="padding:4px 10px;font-size:12px;" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'" data-role="'+escapeHtml(roleFromOrderType(v[MC.supplyDemand]))+'" data-entity="'+escapeHtml(v[MC.entity]||'')+'" data-company="'+escapeHtml(v[MC.company]||'')+'" data-date="'+escapeHtml(v[MC.agreementDate]||'')+'" data-currency="'+escapeHtml(v[MC.currency]||'')+'" data-mode="'+(String(v[MC.supplyDemand]||'').indexOf('(R)')>=0?'Redemption':'Transfer')+'" data-products="'+escapeHtml(JSON.stringify(g.rows.map(r=>{const x=r.values[0]; const up=z=>String(z||'').toUpperCase(); return {registry:registryDisplayName(x[MC.registry]), country:(countryFullName(x[MC.country])||x[MC.country]||''), tech:(techFullName(x[MC.tech])||x[MC.tech]||''), volume:x[MC.volume]||'', currency:x[MC.currency]||'', period:up(x[MC.vFromMM])+' '+(x[MC.vFromYY]||'')+' – '+up(x[MC.vToMM])+' '+(x[MC.vToYY]||''), dates:fmtDateOrdinalStored(x[MC.deliveryStart])+' – '+fmtDateOrdinalStored(x[MC.deliveryEnd]), price:(x[MC.currency]||'')+' '+(x[MC.unitPrice]||'')+' for 1 (one) Certificate'};})))+'">📄 Generate agreement (Single Trade)</button> <span class="l2-update-meta">Fills page 1, the Individual Contract and the signature names of the MY / SG template for you to download and share.</span></div>' : '') +
         '</details></td></tr>';
     } else if(status === STATUS_PENDING_2 && (l2Delay || isL2Overdue(v, status))){
       const waitDays = l2WaitingDays(v);
@@ -21336,6 +21337,206 @@ document.getElementById('agrtpl-subtabs').addEventListener('click', e => {
   const b = e.target.closest('.agrtpl-sub'); if(!b) return;
   agrTplCountry = b.dataset.country; paintAgrTemplateList();
 });
+
+/* ---- REC Level 2: generate the Single Trade (MSPA) agreement, page 1 filled in ----
+   Counterparty is the Buyer  -> Saxon is the Seller;  counterparty is the Seller -> Saxon is the Buyer.
+   The MY / SG template is read live from the AGREEMENT folder; only the first-page table is changed. */
+const AGRGEN_W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const agrKids = (el, name) => Array.from(el.children).filter(c => c.localName === name);
+const agrNorm = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
+function agrCellText(tc){
+  return agrKids(tc, 'p').map(p => Array.from(p.getElementsByTagNameNS(AGRGEN_W, '*')).filter(n => n.localName === 't' || n.localName === 'br').map(n => n.localName === 'br' ? '\n' : n.textContent).join('')).join('\n').trim();
+}
+function agrParaText(p){ return Array.from(p.getElementsByTagNameNS(AGRGEN_W, 't')).map(n => n.textContent).join('').trim(); }
+function agrSetPara(p, text){
+  const doc = p.ownerDocument;
+  let rPr = null;
+  const r0 = Array.from(p.getElementsByTagNameNS(AGRGEN_W, 'r')).find(r => r.getElementsByTagNameNS(AGRGEN_W, 't').length);
+  if(r0){ const x = agrKids(r0, 'rPr')[0]; if(x) rPr = x.cloneNode(true); }
+  if(!rPr){ const pPr = agrKids(p, 'pPr')[0], x = pPr && agrKids(pPr, 'rPr')[0]; if(x) rPr = x.cloneNode(true); }
+  if(rPr) Array.from(rPr.getElementsByTagNameNS(AGRGEN_W, 'highlight')).forEach(h => h.parentNode.removeChild(h));
+  Array.from(p.children).forEach(c => { if(c.localName !== 'pPr') p.removeChild(c); });
+  const full = String(text || '');
+  if(!full) return;
+  full.split('\n').forEach((ln, i) => {
+    const r = doc.createElementNS(AGRGEN_W, 'w:r');
+    if(rPr) r.appendChild(rPr.cloneNode(true));
+    if(i) r.appendChild(doc.createElementNS(AGRGEN_W, 'w:br'));
+    const t = doc.createElementNS(AGRGEN_W, 'w:t');
+    t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+    t.textContent = ln; r.appendChild(t); p.appendChild(r);
+  });
+}
+function agrSetCell(tc, text){
+  let p = agrKids(tc, 'p')[0];
+  if(!p){ p = tc.ownerDocument.createElementNS(AGRGEN_W, 'w:p'); tc.appendChild(p); }
+  agrKids(tc, 'p').slice(1).forEach(x => tc.removeChild(x));
+  agrSetPara(p, text);
+}
+function agrParseFirstPage(xml){
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const tbl = Array.from(doc.getElementsByTagNameNS(AGRGEN_W, 'tbl')).find(t => { const tr = agrKids(t, 'tr')[0], tc = tr && agrKids(tr, 'tc')[0]; return tc && /^agreement date/i.test(agrCellText(tc)); });
+  if(!tbl) throw new Error('The first-page table was not found in the template (expected "Agreement Date" at the top).');
+  const rows = agrKids(tbl, 'tr').map(tr => agrKids(tr, 'tc'));
+  const out = { doc, dateTc: rows[0][rows[0].length - 1], idTc: rows[1][rows[1].length - 1], blocks: [] };
+  let cur = null;
+  rows.slice(2).forEach(cells => {
+    const head = cells[0] ? agrCellText(cells[0]) : '';
+    if(cells.length >= 3 && /^Party\s+[AB]/i.test(head)){
+      const rm = /(Seller|Buyer)/i.exec(head);
+      cur = { title: head, role: rm ? (rm[1][0].toUpperCase() + rm[1].slice(1).toLowerCase()) : '', rows: [] };
+      out.blocks.push(cur);
+    }else if(!(cells.length >= 3 && head === '')){ cur = null; return; }
+    if(cur && cells.length >= 3) cur.rows.push({ label: agrCellText(cells[1]).trim(), norm: agrNorm(agrCellText(cells[1])), tc: cells[2], text: agrCellText(cells[2]) });
+  });
+  out.blocks.forEach(b => { b.isSaxon = /saxon/i.test((b.rows.find(r => r.norm === 'company') || {}).text || ''); });
+  if(out.blocks.length !== 2 || !out.blocks.some(b => b.isSaxon) || out.blocks.every(b => b.isSaxon) || !out.blocks.every(b => b.role)) throw new Error('Could not tell the Seller / Buyer blocks apart in the template.');
+  return out;
+}
+async function agrGetTemplate(entity){
+  if(!agrTplCache) await renderAgrTemplateTab();
+  const it = (agrTplCache || []).find(x => x.info.country === entity && x.info.code === 'MSPA' && !x.info.ao);
+  if(!it) throw new Error('The ' + entity + ' Single Trade (MSPA) template was not found in the AGREEMENT folder.');
+  const token = await getAccessToken(GRAPH_SCOPES);
+  const res = await fetch('https://graph.microsoft.com/v1.0/drives/' + it.driveId + '/items/' + it.id + '/content', { headers: { Authorization: 'Bearer ' + token } });
+  if(!res.ok) throw new Error('Could not read the template (Graph ' + res.status + ').');
+  return { name: it.name, bytes: await res.arrayBuffer() };
+}
+function agrFillRest(p2, o){
+  const doc = p2.doc, tbls = Array.from(doc.getElementsByTagNameNS(AGRGEN_W, 'tbl'));
+  const rowsOf = t => agrKids(t, 'tr'), cellsOf = tr => agrKids(tr, 'tc');
+  const t0 = r => { const c = cellsOf(r)[0]; return c ? agrCellText(c).trim() : ''; };
+  const lastCell = r => { const c = cellsOf(r); return c[c.length - 1]; };
+  const sellerName = o.cpRole === 'Seller' ? o.cpName : o.saxName, buyerName = o.cpRole === 'Buyer' ? o.cpName : o.saxName;
+  // Signature tables: left column = Seller, right column = Buyer
+  tbls.forEach(t => {
+    const rs = rowsOf(t); if(rs.length < 3) return;
+    const c0 = cellsOf(rs[0]); if(c0.length !== 2 || !/^Name:/i.test(t0(rs[2]))) return;
+    const setName = (tc, name) => { const ps = agrKids(tc, 'p'), k = /^(Seller|Buyer)$/i.test(agrParaText(ps[0] || tc)) ? 1 : 0; if(ps[k]) agrSetPara(ps[k], name); };
+    setName(c0[0], sellerName); setName(c0[1], buyerName);
+    if(o.saxRole === 'Buyer') [2, 3].forEach(ri => {
+      const cs = rs[ri] ? cellsOf(rs[ri]) : []; if(cs.length !== 2) return;
+      const L = agrCellText(cs[0]), lab = L.replace(/:[\s\S]*$/, ':');
+      if(L.trim().length > lab.length){ agrSetCell(cs[1], L); agrSetCell(cs[0], lab + ' '); }
+    });
+  });
+  // Individual Contract (Appendix) and Confirmation pages
+  const ic = [], conf = []; let inIc = false;
+  tbls.forEach(t => {
+    const rs = rowsOf(t); if(!rs.length) return;
+    const h = t0(rs[0]);
+    if(/Trade Date/i.test(h)){ ic.push(t); inIc = true; }
+    else if(/Confirmation Date/i.test(h)){ conf.push(t); inIc = false; }
+    else if(inIc && /^\d+\.\s*Product\s*\d+/i.test(h)) ic.push(t);
+    else inIc = false;
+  });
+  ic.forEach(t => rowsOf(t).forEach(r => {
+    const h = t0(r), cs = cellsOf(r);
+    if(/^\d+\.\s*Trade Date/i.test(h)) agrSetCell(lastCell(r), o.dateText);
+    else if(/^\d+\.\s*Seller/i.test(h)) agrSetCell(lastCell(r), sellerName);
+    else if(/^\d+\.\s*Buyer/i.test(h)) agrSetCell(lastCell(r), buyerName);
+    else if(/^\d+\.\s*Delivery Mode/i.test(h) && o.mode) agrSetCell(lastCell(r), o.mode);
+    else if(/^\d+\.\s*Payment Currency/i.test(h) && o.currency) agrSetCell(lastCell(r), o.currency);
+    else if(h === '' && cs.length >= 3 && /^account no/i.test(agrCellText(cs[1])) && o.buyerRegistry) agrSetCell(lastCell(r), o.buyerRegistry);
+  }));
+  const fillBlocks = (tables, startNo, isConf) => {
+    if(!tables.length || !o.products.length) return startNo;
+    const blocks = [];
+    tables.forEach(t => { let cur = null; rowsOf(t).forEach(r => { const h = t0(r);
+      if(/^\d+\.\s*Product\s*\d+/i.test(h)){ cur = { rows: [r] }; blocks.push(cur); }
+      else if(cur && h === '') cur.rows.push(r); else cur = null; }); });
+    if(!blocks.length) return startNo;
+    const proto = blocks[0].rows.map(r => r.cloneNode(true)), anchor = blocks[0].rows[0], parent = anchor.parentNode;
+    o.products.forEach((pr, i) => proto.forEach((pr0, ri) => {
+      const r = pr0.cloneNode(true), cs = cellsOf(r);
+      if(ri === 0) agrSetCell(cs[0], agrCellText(cs[0]).replace(/^\s*\d+(\.\s*Product\s*)\d+/i, (startNo + i) + '$1' + (i + 1)));
+      if(cs.length >= 3){
+        const L = agrNorm(agrCellText(cs[1])); let val;
+        if(L === 'registry') val = pr.registry; else if(/^country of/.test(L)) val = pr.country; else if(L === 'generation period') val = pr.period;
+        else if(L === 'technology') val = pr.tech; else if(L === 'quantity') val = pr.volume; else if(/^date/.test(L)) val = pr.dates;
+        else if(L === 'price') val = pr.price; else if(L === 'delivery mode' && isConf && o.mode) val = o.mode;
+        if(val !== undefined) agrSetCell(cs[2], String(val));
+      }
+      parent.insertBefore(r, anchor);
+    }));
+    blocks.forEach(b => b.rows.forEach(r => r.parentNode && r.parentNode.removeChild(r)));
+    tables.forEach(t => { if(!rowsOf(t).length && t.parentNode) t.parentNode.removeChild(t); });
+    return startNo + o.products.length;
+  };
+  const next = fillBlocks(ic, 7, false);
+  ic.forEach(t => { if(!t.parentNode) return; rowsOf(t).forEach(r => { if(/^\d+\.\s*Other/i.test(t0(r))) agrSetCell(cellsOf(r)[0], next + '. Other'); }); });
+  fillBlocks(conf, 2, true);
+}
+async function openAgrGen(btn){
+  const ds = btn.dataset, entity = String(ds.entity || '').toUpperCase(), cpRole = ds.role === 'Seller' ? 'Seller' : 'Buyer', saxRole = cpRole === 'Seller' ? 'Buyer' : 'Seller';
+  let m = document.getElementById('agrgen-modal');
+  if(!m){
+    m = document.createElement('div'); m.id = 'agrgen-modal';
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(43,42,40,.55);z-index:1300;display:flex;align-items:center;justify-content:center;padding:16px;';
+    document.body.appendChild(m);
+  }
+  m.style.display = 'flex';
+  const box = html => { m.innerHTML = '<div class="card" style="width:min(820px,100%);max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:10px;">' + html + '</div>'; };
+  const closeBtn = '<button type="button" class="secondary" id="agrgen-close">Close</button>';
+  const wireClose = () => { const c = document.getElementById('agrgen-close'); if(c) c.onclick = () => { m.style.display = 'none'; }; };
+  if(entity !== 'MY' && entity !== 'SG'){ box('<p class="card-title">Generate agreement</p><p>This deal has no Entity (MY / SG) set, so the matching template cannot be chosen.</p>' + closeBtn); wireClose(); return; }
+  box('<p class="card-title">Generate agreement</p><p style="font-size:13px;">Loading the ' + entity + ' Single Trade template&hellip;</p>'); 
+  let tpl, zip, xml, parsed;
+  try{
+    tpl = await agrGetTemplate(entity);
+    zip = await JSZip.loadAsync(tpl.bytes);
+    xml = await zip.file('word/document.xml').async('string');
+    parsed = agrParseFirstPage(xml);
+  }catch(err){ box('<p class="card-title">Generate agreement</p><p style="color:#8a2d1f;font-size:13px;">' + escapeHtml(err.message || String(err)) + '</p>' + closeBtn); wireClose(); return; }
+  const saxonOrig = parsed.blocks.find(b => b.isSaxon), saxonMap = {};
+  saxonOrig.rows.forEach(r => { saxonMap[r.norm] = r.text; });
+  const saxonTarget = parsed.blocks.find(b => b.role === saxRole), cpTarget = parsed.blocks.find(b => b.role === cpRole);
+  const d0 = parseStoredDateToDate(ds.date), isoDate = d0 ? d0.toISOString().slice(0, 10) : '';
+  const field = (grp, idx, r, val) => {
+    const multi = /address|registry/.test(r.norm), id = 'agrgen-' + grp + '-' + idx;
+    return '<label style="display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:600;">' + escapeHtml(r.label) + (multi
+      ? '<textarea id="' + id + '" rows="2" style="font-weight:400;">' + escapeHtml(val) + '</textarea>'
+      : '<input type="text" id="' + id + '" value="' + escapeHtml(val) + '" style="font-weight:400;">') + '</label>';
+  };
+  const cpVal = r => r.norm === 'company' ? (ds.company || '') : r.norm === 'currency' ? (ds.currency || '') : '';
+  box('<div class="card-title-row"><p class="card-title">Generate agreement — Single Trade (MSPA) — ' + entity + '</p>' + closeBtn + '</div>' +
+    '<p style="font-size:13px;margin:0;">' + escapeHtml(ds.company || 'The counterparty') + ' is the <b>' + cpRole + '</b>, so Saxon is the <b>' + saxRole + '</b>. Only the first page is filled in. Template: ' + escapeHtml(tpl.name) + '.</p>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;">' +
+    '<label style="display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:600;">Agreement Date<input type="date" id="agrgen-date" value="' + isoDate + '" style="font-weight:400;"></label>' +
+    '<label style="display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:600;">Agreement ID<input type="text" id="agrgen-id" value="' + escapeHtml(friendlyDealId(ds.dealid)) + '" style="font-weight:400;"></label></div>' +
+    '<p style="font-weight:700;margin:6px 0 0;">Party (' + cpRole + ') — ' + escapeHtml(ds.company || 'counterparty') + '</p>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;">' + cpTarget.rows.map((r, i) => field('cp', i, r, cpVal(r))).join('') + '</div>' +
+    '<p style="font-weight:700;margin:6px 0 0;">Saxon (' + saxRole + ') — from the template, edit if needed</p>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;">' + saxonTarget.rows.map((r, i) => field('sx', i, r, saxonMap[r.norm] || '')).join('') + '</div>' +
+    '<p id="agrgen-msg" style="font-size:12px;color:#8a2d1f;margin:0;"></p>' +
+    '<div style="display:flex;gap:8px;"><button type="button" id="agrgen-go">⬇ Download agreement (.docx)</button></div>');
+  wireClose();
+  document.getElementById('agrgen-go').onclick = async () => {
+    const msg = document.getElementById('agrgen-msg'); msg.textContent = '';
+    try{
+      const p2 = agrParseFirstPage(xml);
+      const sT = p2.blocks.find(b => b.role === saxRole), cT = p2.blocks.find(b => b.role === cpRole);
+      cT.rows.forEach((r, i) => agrSetCell(r.tc, document.getElementById('agrgen-cp-' + i).value.trim()));
+      sT.rows.forEach((r, i) => agrSetCell(r.tc, document.getElementById('agrgen-sx-' + i).value.trim()));
+      const dv = document.getElementById('agrgen-date').value;
+      agrSetCell(p2.dateTc, dv ? new Date(dv + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '');
+      const idv = document.getElementById('agrgen-id').value.trim();
+      agrSetCell(p2.idTc, idv);
+      const rowVal = (T, norm) => { const i = T.rows.findIndex(r => r.norm === norm); return i < 0 ? '' : document.getElementById('agrgen-' + (T === cT ? 'cp' : 'sx') + '-' + i).value.trim(); };
+      let products = []; try{ products = JSON.parse(ds.products || '[]'); }catch(e){}
+      agrFillRest(p2, { cpRole, saxRole, cpName: rowVal(cT, 'company') || ds.company || '', saxName: rowVal(sT, 'company'), dateText: dv ? new Date(dv + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '', mode: ds.mode || '', currency: (products[0] && products[0].currency) || ds.currency || '', buyerRegistry: rowVal(cpRole === 'Buyer' ? cT : sT, 'account no. of registry'), products });
+      const outXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + new XMLSerializer().serializeToString(p2.doc);
+      zip.file('word/document.xml', outXml);
+      const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      const nm = ('Agreement ' + (idv || '') + ' ' + (ds.company || '') + ' MSPA ' + entity).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim() + '.docx';
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = nm; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      msg.style.color = 'var(--text-secondary)'; msg.textContent = 'Downloaded ' + nm;
+    }catch(err){ msg.style.color = '#8a2d1f'; msg.textContent = 'Could not generate: ' + (err.message || err); }
+  };
+}
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.agr-gen-btn'); if(b) openAgrGen(b); });
 </script>
 <script>
 /* Desk shell helpers (visual only): avatar initial + close account menu */
