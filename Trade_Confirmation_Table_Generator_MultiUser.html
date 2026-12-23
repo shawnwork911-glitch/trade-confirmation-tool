@@ -24217,7 +24217,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       const cmtBtn = canCheckDocs(g) && have.length ? '<button type="button" class="secondary small-btn" data-cmt="' + d + '" title="Level 3: the document is wrong? Send a comment to BD so BD can correct it.">Comment to BD</button>' : '';
       const chkNote = chk ? '<div style="font-size:11px;color:#1f7a4d;margin-top:4px;">✓ Checked by ' + esc(chk.by || '') + ' on ' + esc(String(chk.at || '').slice(0, 10)) + (editable ? ' · locked' : '') + '</div>' : '';
       const ci = docCheckInfo(uid, category);
-      const mid = '<div class="adocs-mid">' + (ci ? '<span class="adocs-res ' + ci.rc + '">' + esc(ci.res) + '</span><div style="font-size:12px;margin-top:4px;">' + esc(ci.note) + '</div>' : '') + '</div>';
+      const mid = '<div class="adocs-mid">' + (ci ? '<span class="adocs-res ' + ci.rc + '">' + esc(ci.res) + '</span><div style="font-size:12px;margin-top:4px;">' + esc(ci.note) + '</div>' : (have.length && !checkOf(S.manifest, uid, category) && S.manifest.details ? '<span class="adocs-res warn">Not checked yet</span><div style="font-size:12px;margin-top:4px;">The automated check has no result for this document yet. It runs on weekday mornings; open the file to verify it meanwhile.</div>' : '')) + '</div>';
       return '<div class="rops-required-row adocs-rr"><div><div class="rops-doc-name">' + esc(docLabel(category)) + extra + '</div>' + rows + rmkHtml + '</div>' + mid + '<div>' + status + chkNote + commentsHtml(uid, category) + '</div><div class="rops-doc-actions">' + action + cmtBtn + tick + '</div></div>';
     })) + '</div>' + detailsHtml(g, i, editable) + '</div>';
     return html;
@@ -24228,7 +24228,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const c = S.check; if(!c || !S.manifest.details) return null;
     const i = S.group.rows.findIndex((r0, n) => uidOf(S.group, n) === uid); if(i < 0) return null;
     const c0 = setupOf(S.group, i); if(!codeValid(c0)) return null;
-    const dev = (c.devices || []).find(d => d.code === 'SRE_' + c0.short + c0.num); if(!dev) return null;
+    const want = ('SRE' + c0.short + c0.num).toUpperCase(), dev = (c.devices || []).find(d => String(d.code || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase() === want); if(!dev) return null;
     const it = (dev.items || []).find(x => normDoc(x.document) === normDoc(category)); if(!it) return null;
     if(checkOf(S.manifest, uid, category)) return null;   // Level 3 has ticked it: the automated result is no longer shown
     const cls = { 'Match':'ok', 'Mismatch':'bad', "Can't read":'warn', 'Not uploaded yet':'warn' };
