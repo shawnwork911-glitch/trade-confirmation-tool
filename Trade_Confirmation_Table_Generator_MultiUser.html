@@ -9755,7 +9755,7 @@ function renderHistoryTable(el, groups, opts){
         ' <span class="box-toggle-hint">(click to view)</span></summary>' +
         (needUpdate && canAct ? '<div style="margin-top:4px;"><strong style="color:#8a2d1f;">An update is required before this deal can be approved.</strong> This deal has waited more than ' + L2_DELAY_THRESHOLD_DAYS + ' days since Level 1 approval.</div>' : '') +
         listHtml + controls +
-        (canAct && rowSourceTable !== CC_LOG_TABLE_NAME ? '<div style="margin-top:8px;"><button type="button" class="secondary agr-gen-btn" style="padding:4px 10px;font-size:12px;" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'" data-role="'+escapeHtml(roleFromOrderType(v[MC.supplyDemand]))+'" data-entity="'+escapeHtml(v[MC.entity]||'')+'" data-company="'+escapeHtml(v[MC.company]||'').replace(/"/g,'&quot;')+'" data-date="'+escapeHtml(v[MC.agreementDate]||'')+'" data-currency="'+escapeHtml(v[MC.currency]||'')+'" data-mode="'+(String(v[MC.supplyDemand]||'').indexOf('(R)')>=0?'Redemption':'Transfer')+'" data-products="'+encodeURIComponent(JSON.stringify(g.rows.map(r=>{const x=r.values[0]; const up=z=>String(z||'').toUpperCase(); return {registry:registryDisplayName(x[MC.registry]), country:(countryFullName(x[MC.country])||x[MC.country]||''), tech:(techFullName(x[MC.tech])||x[MC.tech]||''), volume:x[MC.volume]||'', currency:x[MC.currency]||'', period:up(x[MC.vFromMM])+' '+(x[MC.vFromYY]||'')+' – '+up(x[MC.vToMM])+' '+(x[MC.vToYY]||''), dates:fmtDateOrdinalStored(x[MC.deliveryStart])+' – '+fmtDateOrdinalStored(x[MC.deliveryEnd]), price:(x[MC.currency]||'')+' '+(x[MC.unitPrice]||'')+' for 1 (one) Certificate'};})))+'">📄 Generate agreement (Single Trade)</button> <span class="l2-update-meta">Fills page 1, the Individual Contract and the signature names of the MY / SG template for you to download and share.</span></div>' : '') +
+        (canAct && rowSourceTable !== CC_LOG_TABLE_NAME ? '<div style="margin-top:8px;"><button type="button" class="secondary agr-gen-btn" style="padding:4px 10px;font-size:12px;" data-dealid="'+escapeHtml(v[MC.dealId]||'')+'" data-role="'+escapeHtml(roleFromOrderType(v[MC.supplyDemand]))+'" data-entity="'+escapeHtml(v[MC.entity]||'')+'" data-company="'+escapeHtml(v[MC.company]||'').replace(/"/g,'&quot;')+'" data-date="'+escapeHtml(v[MC.agreementDate]||'')+'" data-currency="'+escapeHtml(v[MC.currency]||'')+'" data-mode="'+(String(v[MC.supplyDemand]||'').indexOf('(R)')>=0?'Redemption':'Transfer')+'" data-products="'+encodeURIComponent(JSON.stringify(g.rows.map(r=>{const x=r.values[0]; const up=z=>String(z||'').toUpperCase(); return {registry:registryDisplayName(x[MC.registry]), country:(countryFullName(x[MC.country])||x[MC.country]||''), tech:(techFullName(x[MC.tech])||x[MC.tech]||''), volume:(x[MC.volume] ? x[MC.volume] + ' MWh' : ''), currency:x[MC.currency]||'', period:up(x[MC.vFromMM])+' '+(x[MC.vFromYY]||'')+' – '+up(x[MC.vToMM])+' '+(x[MC.vToYY]||''), dates:fmtDateOrdinalStored(x[MC.deliveryStart])+' – '+fmtDateOrdinalStored(x[MC.deliveryEnd]), price:(x[MC.currency]||'')+' '+(x[MC.unitPrice]||'')+' for 1 (one) Certificate'};})))+'">📄 Generate agreement (Single Trade)</button> <span class="l2-update-meta">Fills page 1, the Individual Contract and the signature names of the MY / SG template for you to download and share.</span></div>' : '') +
         '</details></td></tr>';
     } else if(status === STATUS_PENDING_2 && (l2Delay || isL2Overdue(v, status))){
       const waitDays = l2WaitingDays(v);
@@ -21405,6 +21405,23 @@ async function agrGetTemplate(entity){
   if(!res.ok) throw new Error('Could not read the template (Graph ' + res.status + ').');
   return { name: it.name, bytes: await res.arrayBuffer() };
 }
+/* Keep a signature block in one piece: it sits on the same page as the table above when there is room, and moves to the next page as a whole when there is not. */
+function agrKeepTogether(t){
+  const doc = t.ownerDocument, rs = agrKids(t, 'tr');
+  rs.forEach((tr, ri) => {
+    let trPr = agrKids(tr, 'trPr')[0];
+    if(!trPr){ trPr = doc.createElementNS(AGRGEN_W, 'w:trPr'); tr.insertBefore(trPr, agrKids(tr, 'tc')[0]); }
+    if(!agrKids(trPr, 'cantSplit').length) trPr.appendChild(doc.createElementNS(AGRGEN_W, 'w:cantSplit'));
+    if(ri === rs.length - 1) return;
+    Array.from(tr.getElementsByTagNameNS(AGRGEN_W, 'p')).forEach(p => {
+      let pPr = agrKids(p, 'pPr')[0];
+      if(!pPr){ pPr = doc.createElementNS(AGRGEN_W, 'w:pPr'); p.insertBefore(pPr, p.firstChild); }
+      if(agrKids(pPr, 'keepNext').length) return;
+      const kn = doc.createElementNS(AGRGEN_W, 'w:keepNext'), ps = agrKids(pPr, 'pStyle')[0];
+      pPr.insertBefore(kn, ps ? ps.nextSibling : pPr.firstChild);
+    });
+  });
+}
 function agrFillRest(p2, o){
   const doc = p2.doc, tbls = Array.from(doc.getElementsByTagNameNS(AGRGEN_W, 'tbl'));
   const rowsOf = t => agrKids(t, 'tr'), cellsOf = tr => agrKids(tr, 'tc');
@@ -21417,6 +21434,7 @@ function agrFillRest(p2, o){
     const c0 = cellsOf(rs[0]); if(c0.length !== 2 || !/^Name:/i.test(t0(rs[2]))) return;
     const setName = (tc, name) => { const ps = agrKids(tc, 'p'), k = /^(Seller|Buyer)$/i.test(agrParaText(ps[0] || tc)) ? 1 : 0; if(ps[k]) agrSetPara(ps[k], name); };
     setName(c0[0], sellerName); setName(c0[1], buyerName);
+    agrKeepTogether(t);
     if(o.saxRole === 'Buyer') [2, 3].forEach(ri => {
       const cs = rs[ri] ? cellsOf(rs[ri]) : []; if(cs.length !== 2) return;
       const L = agrCellText(cs[0]), lab = L.replace(/:[\s\S]*$/, ':');
@@ -21464,7 +21482,11 @@ function agrFillRest(p2, o){
       parent.insertBefore(r, anchor);
     }));
     blocks.forEach(b => b.rows.forEach(r => r.parentNode && r.parentNode.removeChild(r)));
-    tables.forEach(t => { if(!rowsOf(t).length && t.parentNode) t.parentNode.removeChild(t); });
+    tables.forEach(t => { if(!rowsOf(t).length && t.parentNode){
+      const pv = t.previousElementSibling;
+      if(pv && pv.localName === 'p' && !agrParaText(pv) && Array.from(pv.getElementsByTagNameNS(AGRGEN_W, 'br')).some(b => b.getAttributeNS(AGRGEN_W, 'type') === 'page')) pv.parentNode.removeChild(pv);
+      t.parentNode.removeChild(t);
+    } });
     return startNo + prods.length;
   };
   const next = fillBlocks(ic, 7, false);
