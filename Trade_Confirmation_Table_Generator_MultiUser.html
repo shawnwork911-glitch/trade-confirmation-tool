@@ -16659,7 +16659,8 @@ async function onNotifPanelClick(e){
     return '<input type="text" id="'+id+'" placeholder="'+(placeholder||'')+'" value="'+escapeHtml(def||'')+'"/>';
   }
   function selectInput(id, options, def){
-    const o = options.map(v=>'<option value="'+escapeHtml(v)+'"'+(v===def?' selected':'')+'>'+escapeHtml(v)+'</option>').join('');
+    const ph = id === 'asset-h-bd' ? 'Select BD in-charge' : (id === 'asset-h-entity' ? 'Select entity' : 'Select…');
+    const o = (def === '' ? '<option value="" selected>'+ph+'</option>' : '') + options.map(v=>'<option value="'+escapeHtml(v)+'"'+(v===def?' selected':'')+'>'+escapeHtml(v)+'</option>').join('');
     return '<select id="'+id+'">'+o+'</select>';
   }
   function dateInput(id){
@@ -16994,8 +16995,8 @@ async function onNotifPanelClick(e){
 
   function buildHeaderFields(){
     document.getElementById('asset-company-fields').innerHTML =
-      lockableField('BD in-charge', selectInput('asset-h-bd', BD_NAMES, BD_NAMES[0]), 'asset-h-bd') +
-      lockableField('Entity', selectInput('asset-h-entity', ['MY','SG'], 'MY'), 'asset-h-entity') +
+      lockableField('BD in-charge', selectInput('asset-h-bd', BD_NAMES, ''), 'asset-h-bd') +
+      lockableField('Entity', selectInput('asset-h-entity', ['MY','SG'], ''), 'asset-h-entity') +
       lockableField('Agreement Company Name', textInput('asset-h-agreement-company-name','Company name as per agreement'), 'asset-h-agreement-company-name') +
       // Registration Number, Finance Email, Bank Name, Bank Account Number,
       // Swift Code and Invoice Address are filled in by the Level 3 approver
