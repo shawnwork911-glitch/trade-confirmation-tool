@@ -3883,7 +3883,7 @@ async function notifyTaggedBds(dealId, description, names, taggerEmail, bdInChar
   const descBlock = (description && String(description).trim()) ? '<p><strong>Description:</strong> ' + escapeHtml(description) + '</p>' : '';
   const html = '<p>' + escapeHtml(taggerEmail || 'Someone') + ' has tagged you on ' + label + ' in the Trade Confirmation app.</p>' +
     bdBlock + descBlock +
-    '<p>You have <strong>view-only</strong> access to this deal. It also appears in your saved confirmations list.</p>' +
+    '<p>You have <strong>view and edit</strong> access to this deal (every edit needs a reason and is recorded in the history log). It also appears in your saved confirmations list.</p>' +
     '<p><a href="' + dealDeepLink(dealId) + '">Open it in the Trade Confirmation app</a></p>';
   try{
     await sendMailGraph(toEmails, 'You\'ve been tagged — ' + (pending ? 'new agreement' : displayId), html);
@@ -4255,7 +4255,7 @@ async function notifyTaggedBdsAsset(assetId, description, names, taggerEmail, bd
   const descBlock = (description && String(description).trim()) ? '<p><strong>Remarks:</strong> ' + escapeHtml(description) + '</p>' : '';
   const html = '<p>' + escapeHtml(taggerEmail || 'Someone') + ' has tagged you on ' + label + ' in the Trade Confirmation app.</p>' +
     bdBlock + descBlock +
-    '<p>You have <strong>view-only</strong> access to this asset agreement. It also appears in your saved confirmations list.</p>' +
+    '<p>You have <strong>view and edit</strong> access to this asset agreement (every edit needs a reason and is recorded in the history log). It also appears in your saved confirmations list.</p>' +
     '<p><a href="' + assetDeepLink(assetId) + '">Open it in the Trade Confirmation app</a></p>';
   try{
     await sendMailGraph(toEmails, 'You\'ve been tagged — ' + (pending ? 'new asset agreement' : 'Asset ' + displayId), html);
@@ -5983,7 +5983,7 @@ async function resubmitRedemptionDocs(dealId, tableName){
   if(!matching.length) throw new Error('Could not find this deal anymore — please refresh and try again.');
   const v = matching[0].values[0];
   const myEmail = (currentAccount.username || '').toLowerCase();
-  if(!isAdmin && !isDealOwnerEmail(myEmail, v[MC.salesPic], v[MC.submittedBy])) throw new Error('Only the deal owner can resubmit these documents.');
+  if(!isAdmin && !isDealEditorEmail(myEmail, v, matching)) throw new Error('Only the deal owner or a tagged BD can resubmit these documents.');
   if(!dealRedemptionReturn(matching)) throw new Error('This deal isn\'t returned — nothing to resubmit.');
   if(dealRedemptionConfirmation(matching)) throw new Error('This deal\'s Redemption step has already been confirmed.');
   const summary = dealRedemptionSummary(matching);
@@ -7498,8 +7498,8 @@ async function requestBdMatchChange(dealId, edits, matchNote, tagBdValue, orderT
     throw new Error('You can only request this correction once Level 2 has approved the deal.');
   }
   const myEmail = (currentAccount.username || '').toLowerCase();
-  if(!isDealOwnerEmail(myEmail, matching[0].values[0][MC.salesPic], matching[0].values[0][MC.submittedBy])){
-    throw new Error('Only the original submitter or this deal\'s BD in-charge can request a change to this deal.');
+  if(!isDealEditorEmail(myEmail, matching[0].values[0], matching)){
+    throw new Error('Only the original submitter, this deal\'s BD in-charge or a tagged BD can request a change to this deal.');
   }
   // Row Uid identity check: confirms each edit is still landing on the
   // exact product it was made against, not just "whatever's in this
@@ -9407,6 +9407,7 @@ function renderHistoryTable(el, groups, opts){
     const isOwnerOrAdmin = isAdmin || isDealOwner;
     // Tagged BD in-charge: may open the deal (View) but nothing else.
     const isTaggedViewer = !isOwnerOrAdmin && isTaggedBdViewer(myEmailLower, g.rows);
+    const canEditRights = isOwnerOrAdmin || isTaggedViewer; // tagged BDs can edit too
     const taggedBdName = dealTaggedBdList(g.rows).join(', ');
     const deliveryDatesText = confirmationGroupDeliveryDates(g, deliveryFrom, deliveryTo).join(', ');
     if(restrictOthers && !isOwnerOrAdmin && !isTaggedViewer){
@@ -9453,7 +9454,7 @@ function renderHistoryTable(el, groups, opts){
     const agreementLink = (agreementUrl
       ? '<div style="font-size:11px;margin-top:2px;">'+agreementLinksHtml(agreementUrl, '<br>')+'</div>'
       : '') + (v.__tcFile ? '<div style="font-size:11px;margin-top:2px;">'+tcFileLinkHtml(v.__tcFile)+'</div>' : '');
-    const canRequestEdit = isOwnerOrAdmin && showRequestEdit && (status === STATUS_APPROVED || status === STATUS_PENDING_3);
+    const canRequestEdit = canEditRights && showRequestEdit && (status === STATUS_APPROVED || status === STATUS_PENDING_3);
     // Full details/products edit — available in the window right after
     // Admin Level 1 approves and before Level 2 acts (Pending Level 2), or
     // any time a level has sent the deal back via Revert (Reverted - Level
@@ -9463,7 +9464,7 @@ function renderHistoryTable(el, groups, opts){
     // or Level 3 has approved outright, i.e. without a revert), and — unless
     // resubmitting from a Level 2 or Level 3 revert (see saveFullEditAndResubmit)
     // — resubmits the deal back through Level 1.
-    const canFullEdit = isOwnerOrAdmin && showFullEdit && canFullyEditAfterLevel1(status);
+    const canFullEdit = canEditRights && showFullEdit && canFullyEditAfterLevel1(status);
     const fullEditTitle = status === STATUS_REVERTED_2
       ? 'Edit details/products — resubmitting sends this deal straight back to Pending Level 2 (Level 1\'s approval stays in place)'
       : status === STATUS_REVERTED_3
@@ -9552,7 +9553,7 @@ function renderHistoryTable(el, groups, opts){
     // Button only shows while an upload is actually needed ("Upload
     // Redemption Docs"), or as a read-only "View Redemption Docs" once
     // something is on file — never before the Level 3 request.
-    const canManageRedemption = isOwnerOrAdmin && redemptionApplies && (redemptionEditable || redemptionInfo.uploaded > 0);
+    const canManageRedemption = canEditRights && redemptionApplies && (redemptionEditable || redemptionInfo.uploaded > 0);
     // Shown until Level 3 confirms, while either a requested product is
     // still missing its file (resend) or some product hasn't been requested
     // yet (add it to the request).
@@ -9573,8 +9574,8 @@ function renderHistoryTable(el, groups, opts){
         dealFlagBadgesHtml(g.rows)+
         redInfoBadgeHtml(g)+
         (isTaggedViewer
-          ? '<div style="font-size:11px;color:#4a2d63;margin-top:2px;">👁 You\'re tagged on this deal — view only</div>'
-          : (taggedBdName ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Tagged: '+escapeHtml(taggedBdName)+' (view only)</div>' : ''))+
+          ? '<div style="font-size:11px;color:#4a2d63;margin-top:2px;">👁 You\'re tagged on this deal — you can view and edit</div>'
+          : (taggedBdName ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Tagged: '+escapeHtml(taggedBdName)+' (can edit)</div>' : ''))+
       '</td>' +
       '<td style="padding:6px;white-space:nowrap;">' +
         regTechWarningIcon +
@@ -10697,8 +10698,8 @@ function openEditRequestModal(dealId){
   // er-h-bd carries the BD in-charge so the checklist greys them out.
   const erBd = group.length ? String(group[0].values[0][MC.salesPic] || '') : '';
   const tagHtml = '<div style="border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;">' +
-      '<p style="margin:0;font-size:13px;font-weight:600;">Tag BD in-charge (optional — view only)</p>' +
-      '<p style="margin:0;font-size:12px;color:var(--text-secondary);">Anyone newly tagged gets an email and view-only access. Saved immediately — no approval needed.</p>' +
+      '<p style="margin:0;font-size:13px;font-weight:600;">Tag BD in-charge (optional — can view and edit)</p>' +
+      '<p style="margin:0;font-size:12px;color:var(--text-secondary);">Anyone newly tagged gets an email and can view and edit this deal (every edit is logged with their name and reason). Saved immediately — no approval needed.</p>' +
       '<input type="hidden" id="er-h-bd" value="'+escapeHtml(erBd)+'"/>' +
       tagBdChecklistHtml('er-h-tag-bd', dealTaggedBd(group), 'er-h-bd') +
     '</div>';
@@ -12045,6 +12046,12 @@ function isTaggedBdEmail(email, tagValue){
   if(!email) return false;
   return parseTagBdList(tagValue).some(n => bdInChargeEmail(n) === email);
 }
+// Tagged BDs can also EDIT (Request edit / Edit & resend / change request /
+// redemption docs) — every edit already logs who made it plus the reason.
+// Rejecting a deal stays with the owner / admins.
+function isDealEditorEmail(email, v, rows){
+  return isDealOwnerEmail(email, v[MC.salesPic], v[MC.submittedBy]) || isTaggedBdViewer(email, rows);
+}
 function isTaggedBdViewer(email, rows){
   return isTaggedBdEmail(email, dealTaggedBd(rows));
 }
@@ -12807,7 +12814,7 @@ document.getElementById('header-fields').innerHTML =
   headerField('Deal Date', dateHtml('h-date'),'h-date') +
   headerField('Entity', selectHtml('h-entity',['MY','SG'],'','Select entity'),'h-entity') +
   headerField('BD in-charge', selectHtml('h-bd',BD_NAMES,'','Select BD in-charge'),'h-bd') +
-  '<div style="grid-column:1 / -1;">'+headerField('Tag BD in-charge (optional — view only)', tagBdChecklistHtml('h-tag-bd','','h-bd'),'h-tag-bd')+'</div>' +
+  '<div style="grid-column:1 / -1;">'+headerField('Tag BD in-charge (optional — can view and edit)', tagBdChecklistHtml('h-tag-bd','','h-bd'),'h-tag-bd')+'</div>' +
   headerField('Order type', selectHtml('h-order',ORDER_TYPES,'','Select order type'),'h-order') +
   '<div id="h-redinfo-note" style="display:none;grid-column:1 / -1;font-size:12px;color:#7a3b12;background:#fdf1e6;border:1px solid #e8b88a;border-radius:8px;padding:8px 10px;">📋 Please ask your customer to fill in the <strong>Redemption Information form</strong> (Redemption Form tab) and send it to Operations <strong>at least 2 weeks before delivery</strong>.</div>' +
   '<div id="h-role-wrap"><label for="h-role">Buyer or Seller</label>'+
@@ -14682,7 +14689,7 @@ function recapEditFormHtml(dealId, sortedGroup){
       recapEditFieldHtml('Deal Date', '<input type="date" id="re-h-date" value="'+escapeHtml(toDateInputValue(head[MC.agreementDate]))+'"/>')+
       recapEditFieldHtml('Entity', '<input type="text" id="re-h-entity" value="'+escapeHtml(head[MC.entity]||'')+'"/>')+
       recapEditFieldHtml('BD in-charge', bdInChargeSelectHtml('re-h-bd', head[MC.salesPic]))+
-      '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Tag BD in-charge (optional — view only)', tagBdChecklistHtml('re-h-tag-bd', dealTaggedBd(sortedGroup), 're-h-bd'))+'</div>'+
+      '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Tag BD in-charge (optional — can view and edit)', tagBdChecklistHtml('re-h-tag-bd', dealTaggedBd(sortedGroup), 're-h-bd'))+'</div>'+
       recapEditFieldHtml(role+' Full Name', '<input type="text" id="re-h-company" value="'+escapeHtml(head[MC.company]||'')+'"/>')+
       (isCC ? recapEditFieldHtml('Project Name', '<input type="text" id="re-h-project-name" value="'+escapeHtml(head[MC.projectName]||'')+'"/>')+
               recapEditFieldHtml('Project ID', '<input type="text" id="re-h-project-id" value="'+escapeHtml(head[MC.projectId]||'')+'"/>')+
@@ -15322,7 +15329,7 @@ function fullEditFormHtml(dealId, sortedGroup){
       // Order type — editable here too; the change is logged in the Edit
       // Change Summary and the deal still goes through approval as usual.
       recapEditFieldHtml('Order type', orderTypeSelectHtml('fe-h-order', head[MC.supplyDemand]))+
-      '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Tag BD in-charge (optional — view only)', tagBdChecklistHtml('fe-h-tag-bd', dealTaggedBd(sortedGroup), 'fe-h-bd'))+'</div>'+
+      '<div style="grid-column:1 / -1;">'+recapEditFieldHtml('Tag BD in-charge (optional — can view and edit)', tagBdChecklistHtml('fe-h-tag-bd', dealTaggedBd(sortedGroup), 'fe-h-bd'))+'</div>'+
       recapEditFieldHtml(role+' Full Name', '<input type="text" id="fe-h-company" value="'+escapeHtml(head[MC.company]||'')+'"/>')+
       (isCC ? '' : '<div id="fe-tc-box" style="grid-column:1 / -1;'+(isClimateImpactXBuyer(head[MC.company]) ? '' : 'display:none;')+'">'+
         recapEditFieldHtml('Trade Confirmation (Tax Invoice) — required for Climate Impact X',
@@ -17009,7 +17016,7 @@ async function onNotifPanelClick(e){
       // placed directly under Email. Stored in a "Tagged BD In-charge"
       // column found by HEADER NAME at the end of each of the 3 Asset
       // tables (see buildAssetRowsFromForm).
-      '<div class="asset-full-row">'+lockableField('Tag BD in-charge (optional — view only)', tagBdChecklistHtml('asset-h-tag-bd','','asset-h-bd'), 'asset-h-tag-bd')+'</div>' +
+      '<div class="asset-full-row">'+lockableField('Tag BD in-charge (optional — can view and edit)', tagBdChecklistHtml('asset-h-tag-bd','','asset-h-bd'), 'asset-h-tag-bd')+'</div>' +
       '' +
       '<div class="asset-l3-only-field" style="display:none;">'+lockableField('Finance Email', textInput('asset-h-finance-email','finance@company.com'), 'asset-h-finance-email')+'</div>' +
       '<div class="asset-l3-only-field" style="display:none;">'+lockableField('Bank Name', textInput('asset-h-bank-name','Bank name'), 'asset-h-bank-name')+'</div>' +
@@ -19128,6 +19135,9 @@ function assetGroupTaggedBd(g){
   return '';
 }
 // View-only access, same rule as RECs (isTaggedBdViewer).
+function isAssetEditorEmail(emailLower, g){
+  return isAssetOwnerEmail(emailLower, g) || isAssetTaggedViewer(emailLower, g);
+}
 function isAssetTaggedViewer(emailLower, g){
   return isTaggedBdEmail(emailLower, assetGroupTaggedBd(g));
 }
@@ -19516,7 +19526,7 @@ async function openAssetForResubmit(assetId, mode){
   }else
   if(!ASSET_RESUBMIT_TO_STATUS[status]){ alert('Only an asset agreement that is still Pending Level 1 or Level 2, or was reverted to you, can be edited and resent.'); return; }
   const me = (currentAccount && currentAccount.username || '').toLowerCase();
-  if(!isAdmin && !isAssetOwnerEmail(me, group)){ alert('Only the submitter or BD in-charge can edit this asset agreement.'); return; }
+  if(!isAdmin && !isAssetEditorEmail(me, group)){ alert('Only the submitter, BD in-charge or a tagged BD can edit this asset agreement.'); return; }
   // Flush the person's own in-progress Asset draft first — it is restored
   // when they resubmit or cancel (see endAssetResubmit).
   clearTimeout(window._assetDraftSaveTimer);
@@ -19637,7 +19647,7 @@ async function resubmitAssetDeal(){
   let target = ASSET_RESUBMIT_TO_STATUS[liveStatus];
   if(!target) throw new Error('This asset agreement can no longer be edited (current status: ' + (liveStatus || 'Unknown') + ' — Level 1 may have just approved it). Please refresh the page.');
   const me = (currentAccount && currentAccount.username || '').toLowerCase();
-  if(!isAdmin && !isAssetOwnerEmail(me, live)) throw new Error('Only the submitter or BD in-charge can resubmit this asset agreement.');
+  if(!isAdmin && !isAssetEditorEmail(me, live)) throw new Error('Only the submitter, BD in-charge or a tagged BD can resubmit this asset agreement.');
   // A real Asset ID keeps its running number; the type code and device
   // count suffix follow the (possibly edited) agreement type / devices.
   const state = window.assetGetState ? window.assetGetState() : { agreementType: live.type, productCount: live.rows.length };
@@ -19787,7 +19797,7 @@ async function requestAssetChange(){
     throw new Error('A change can only be requested at Pending Level 3 or Approved (current status: ' + (liveStatus || 'Unknown') + '). Please refresh the page.');
   }
   const me = (currentAccount && currentAccount.username || '').toLowerCase();
-  if(!isAdmin && !isAssetOwnerEmail(me, live)) throw new Error('Only the submitter or BD in-charge can request a change to this asset agreement.');
+  if(!isAdmin && !isAssetEditorEmail(me, live)) throw new Error('Only the submitter, BD in-charge or a tagged BD can request a change to this asset agreement.');
   const state = window.assetGetState ? window.assetGetState() : { agreementType: live.type, productCount: live.rows.length };
   let newId = ctx.assetId;
   if(!isPendingAssetId(newId)){
@@ -20356,10 +20366,10 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
     const canAct = scope === 'queue' && canActOnStatus(status);
     const canApprove = canAct && (status === STATUS_PENDING_1 || status === STATUS_PENDING_2 || status === STATUS_PENDING_3);
     const canRevert = canApprove;
-    const canEditResend = (scope === 'mine' || scope === 'queue') && canBuildAgreement() && (currentUserRole === 'superadmin' || (isOwner && !!ASSET_RESUBMIT_TO_STATUS[status])); // Super Admin sees the button on every row (it only works at a valid status)
+    const canEditResend = (scope === 'mine' || scope === 'queue') && canBuildAgreement() && (currentUserRole === 'superadmin' || ((isOwner || isTaggedViewer) && !!ASSET_RESUBMIT_TO_STATUS[status])); // Super Admin sees the button on every row (it only works at a valid status)
     // Post-approval "Request edit" (Pending Level 3 / Approved) and Level 3's
     // decision on it — see requestAssetChange.
-    const canRequestChange = (scope === 'mine' || scope === 'admin') && canBuildAgreement() && (currentUserRole === 'superadmin' || (isOwner && (isAssetPostL3(status) || status === STATUS_PENDING_3)));
+    const canRequestChange = (scope === 'mine' || scope === 'admin') && canBuildAgreement() && (currentUserRole === 'superadmin' || ((isOwner || isTaggedViewer) && (isAssetPostL3(status) || status === STATUS_PENDING_3)));
     const canDecideChange = scope === 'queue' && status === STATUS_PENDING_CHANGE_3 && canActOnStatus(status);
     const revertTitle = status === STATUS_PENDING_1
       ? 'Send this back to the submitter with a comment instead of rejecting it outright — they can edit and resubmit for Level 1 approval.'
@@ -20380,8 +20390,8 @@ function assetHistoryRowsHtml(groups, scope, showOwner, showDate){
         (trail ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">'+trail+'</div>' : '')+
         (agreementUrl ? '<div style="font-size:11px;margin-top:2px;">'+agreementLinksHtml(agreementUrl, '<br>')+'</div>' : '')+
         (isTaggedViewer
-          ? '<div style="font-size:11px;color:#4a2d63;margin-top:2px;">👁 You\'re tagged on this agreement — view only</div>'
-          : (taggedBdName ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Tagged: '+escapeHtml(taggedBdName)+' (view only)</div>' : ''))+
+          ? '<div style="font-size:11px;color:#4a2d63;margin-top:2px;">👁 You\'re tagged on this agreement — you can view and edit</div>'
+          : (taggedBdName ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Tagged: '+escapeHtml(taggedBdName)+' (can edit)</div>' : ''))+
       '</td>' +
       '<td style="padding:6px;white-space:nowrap;">' +
         '<button type="button" class="secondary asset-history-view-btn" data-assetid="'+id+'" style="padding:4px 10px;font-size:12px;">View</button>' +
