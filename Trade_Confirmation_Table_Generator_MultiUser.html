@@ -21528,7 +21528,7 @@ async function openAgrGen(btn){
       const rowVal = (T, norm) => { const i = T.rows.findIndex(r => r.norm === norm); return i < 0 ? '' : document.getElementById('agrgen-' + (T === cT ? 'cp' : 'sx') + '-' + i).value.trim(); };
       let products = []; try{ products = JSON.parse(ds.products || '[]'); }catch(e){}
       agrFillRest(p2, { cpRole, saxRole, cpName: rowVal(cT, 'company') || ds.company || '', saxName: rowVal(sT, 'company'), dateText: dv ? new Date(dv + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '', mode: ds.mode || '', currency: (products[0] && products[0].currency) || ds.currency || '', buyerRegistry: rowVal(cpRole === 'Buyer' ? cT : sT, 'account no. of registry'), products });
-      const outXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + new XMLSerializer().serializeToString(p2.doc);
+      const outXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + new XMLSerializer().serializeToString(p2.doc).replace(/^\s*<\?xml[^>]*\?>\s*/, '');
       zip.file('word/document.xml', outXml);
       const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
       const nm = ('Agreement ' + (idv || '') + ' ' + (ds.company || '') + ' MSPA ' + entity).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim() + '.docx';
@@ -22840,7 +22840,7 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
       const short = it.short, num = it.num, company = String(it.companyFull || it.company || '').trim();
       if(!company || !/^[A-Z]{3}$/.test(short || '') || !/^[0-9]{3}$/.test(num || '')) continue;
       const k = reqKey(company, short, num);
-      wants[k] = { key:k, company, short, num, facilityName:'SRE_' + short + num, registry:it.registry || '', country:it.country || '', type:it.type || '',
+      wants[k] = { key:k, company, short, num, facilityName:'SRE_' + short + '_' + num, registry:it.registry || '', country:it.country || '', type:it.type || '',
         createdBy:(currentAccount && currentAccount.username) || '', createdAt:new Date().toISOString(), owner:null, admin:null, assetId:it.assetId || '', rowUid:it.rowUid || '' };
       if(it.category === SF2_CAT && it.file){
         try{ owners[k] = it.sf02Owner || await window.sf2rParseOwnerPdf(it.file); }catch(e){ console.warn('SF-02 PDF not read', e); }
@@ -22942,8 +22942,8 @@ const SF2_TEMPLATE_B64 = 'UEsDBBQAAAAIABCEkF2rIO6B+QEAAI0NAAATAAAAW0NvbnRlbnRfVH
   }
   function pickBest(list, req){
     if(list.length === 1) return list[0];
-    const want = norm(req.facilityName);
-    return list.find(it=>Object.values(it.fields).some(v=>typeof v === 'string' && norm(v) === want)) || null;
+    const nz = x => norm(x).replace(/[^a-z0-9]/g, ''), want = nz(req.facilityName);
+    return list.find(it=>Object.values(it.fields).some(v=>typeof v === 'string' && nz(v) === want)) || null;
   }
   function applyRecord(it){
     const g = k => fv(it.fields, model.cols[k]);
@@ -23470,7 +23470,7 @@ async function graphFetchAll(path){
       agreement: Object.assign({ agreementType: g.type || '' }, pick(0, ['companyName','agreementCompanyName','regNumber','address','contactPerson'])),
       devices: g.rows.map((r, i) => {
         const c = setupFrom(manifest, g, i);
-        return Object.assign({ rowUid: uidOf(g, i), code: 'SRE_' + c.short + c.num, registry: c.registry, country: c.country, type: c.type, requiredDocuments: checklist(c).filter(d => !OPTIONAL.includes(d)) },
+        return Object.assign({ rowUid: uidOf(g, i), code: 'SRE_' + c.short + '_' + c.num, registry: c.registry, country: c.country, type: c.type, requiredDocuments: checklist(c).filter(d => !OPTIONAL.includes(d)) },
           pick(i, ['deviceOwnerName','schemeType','capacityMwac','coordinate','assetAddressLine','assetCityState','deviceCountry','fuel','cod','recIssuanceStart','recIssuanceEnd']));
       })
     };
@@ -23595,7 +23595,7 @@ async function graphFetchAll(path){
   }
   function duplicateCodes(g){
     const seen = {}, dup = [];
-    g.rows.forEach((r, i) => { const c = setupOf(g, i); if(!codeValid(c)) return; const k = c.short + c.num; if(seen[k]) dup.push('SRE_' + k); seen[k] = 1; });
+    g.rows.forEach((r, i) => { const c = setupOf(g, i); if(!codeValid(c)) return; const k = c.short + c.num; if(seen[k]) dup.push('SRE_' + c.short + '_' + c.num); seen[k] = 1; });
     return dup;
   }
 
@@ -24088,7 +24088,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
   }
   async function commentToBd(card, i, d){
     if(!S || !canCheckDocs(S.group)) return;
-    const c = setupOf(S.group, i), category = checklist(c)[d], uid = card.dataset.uid, code = 'SRE_' + c.short + c.num;
+    const c = setupOf(S.group, i), category = checklist(c)[d], uid = card.dataset.uid, code = 'SRE_' + c.short + '_' + c.num;
     const text = prompt('Comment to BD about "' + category + '" (' + code + ')\n\nWhat is wrong? BD sees this under the document, gets an email, and can replace the file. A Checked tick on this document is removed so BD can change it.', '');
     if(text === null) return;
     if(!text.trim()){ ropsShowStatus('adocs-status', 'A comment is required so BD knows what to fix.', false); return; }
@@ -24111,7 +24111,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     }, { allow: canCheckDocs });
   }
   async function saveRemark(card, i, d){
-    const c = setupOf(S.group, i), category = checklist(c)[d], uid = card.dataset.uid, code = 'SRE_' + c.short + c.num;
+    const c = setupOf(S.group, i), category = checklist(c)[d], uid = card.dataset.uid, code = 'SRE_' + c.short + '_' + c.num;
     const ta = card.querySelector('[data-rmk="' + d + '"]'); const text = ta ? String(ta.value || '').trim() : '';
     const na = card.querySelector('[data-na="' + d + '"]');
     if(na && na.checked && !text){ ropsShowStatus('adocs-status', 'Please write why ' + docLabel(category) + ' is not available, so Level 3 can see the reason.', false); return; }
@@ -24155,7 +24155,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       else if(checks[uid]){ delete checks[uid][category]; if(!Object.keys(checks[uid]).length) delete checks[uid]; }
       S.manifest.checks = checks;
       if(m.docComments) S.manifest.docComments = m.docComments;
-      { const cc = setupOf(S.group, i); S.manifest.events = (m.events || []).concat([{ at: new Date().toISOString(), by: currentAccount.username, text: category + (on ? ' ticked as Checked' : ' unticked (Checked removed)') + ' on SRE_' + cc.short + cc.num }]); }
+      { const cc = setupOf(S.group, i); S.manifest.events = (m.events || []).concat([{ at: new Date().toISOString(), by: currentAccount.username, text: category + (on ? ' ticked as Checked' : ' unticked (Checked removed)') + ' on SRE_' + cc.short + '_' + cc.num }]); }
       await writeManifest(true);
       return on ? category + ' marked as checked. BD can no longer change it.' : category + ' unticked. BD can change it again.';
     }, { allow: canCheckDocs });
@@ -24169,7 +24169,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
     const dis = locked ? ' disabled' : '';
     const types = Object.keys((ROPS_RENAME_CHECKLISTS[c.registry] || {})[c.country] || {});
     let html = '<div class="card adocs-device" data-uid="' + esc(uid) + '" data-i="' + i + '">' +
-      '<div class="card-title-row"><p class="card-title">Device ' + (i + 1) + (codeValid(c) ? ' · SRE_' + esc(c.short + c.num) : '') + '</p>' +
+      '<div class="card-title-row"><p class="card-title">Device ' + (i + 1) + (codeValid(c) ? ' · SRE_' + esc(c.short + '_' + c.num) : '') + '</p>' +
       '<span class="od-pill ' + (miss.length ? 'wait' : 'ok') + '">' + (codeValid(c) && docs.length ? (required.length - miss.length) + ' / ' + required.length + ' required' : 'Set up needed') + '</span></div>' +
       '<div class="grid adocs-setup">' +
         '<div><label>Company name</label><input type="text" data-k="company" value="' + esc(c.company) + '"' + dis + '></div>' +
@@ -25055,7 +25055,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
             if(!manifest.devices[uidOf(g, i)]) continue;
             const c = setupFrom(manifest, g, i);
             if(!codeValid(c)) continue;
-            if(!hasCompany(c)){ noCompany.push(g.assetId + ' SRE_' + c.short + c.num); continue; }
+            if(!hasCompany(c)){ noCompany.push(g.assetId + ' SRE_' + c.short + '_' + c.num); continue; }
             const legacy = await treeOf(st.driveId, legacyDevicePath(st, folder, c));
             const cur = (await listChildren(st.driveId, devicePath(st, c))).filter(k => k.file);
             const all = legacy.files.map(k => ({ id: k.id, name: k.name, isNew: false })).concat(cur.map(k => ({ id: k.id, name: k.name, isNew: true })));
@@ -25672,7 +25672,7 @@ function appxOpenEditor(g, assetId, onUse, opts){
       odSetMode('manual');
       odSetEditing(null);
       $('od-f-registrant').value = 'Saxon Renewable Energy Sdn Bhd';
-      $('od-f-asset').value = 'SRE_' + c.short + c.num;
+      $('od-f-asset').value = 'SRE_' + c.short + '_' + c.num;
       $('od-f-granting').value = c.company;
       $('od-f-decl').value = toDateInputValue(val(S.group, i, 'agreementStart'));
       $('od-f-start').value = toDateInputValue(val(S.group, i, 'recIssuanceStart'));
